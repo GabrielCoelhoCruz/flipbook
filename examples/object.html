@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Example · A bicycle pump</title>
+<link rel="stylesheet" href="../templates/player.css"><link rel="stylesheet" href="../templates/hand.css">
+</head><body><div id="lesson"></div>
+<script src="../templates/motion.js"></script><script src="../templates/kit.js"></script><script src="../templates/player.js"></script><script>
+/* Example of a THING drawn as itself (references/04-visual-direction.md §6): a pump cut open, not boxes that say "pump".
+   1. Each piece is an outline of its own: K.part({ d }). Walls are drawn as walls, and the inside is left open.
+   2. Pieces that are joined move from ONE number: `u`, how far down the handle is (0–1). The piston, the space left for
+      the air, its pressure and the valve all come from it, so the drawing cannot contradict itself.
+   3. Names stand beside the pieces and point at them: K.label({ to }). */
+const M = LessonMotion, K = LessonKit.hand;
+// The model. Pressures are absolute: outside air is 1 bar. Squeezing to a third of the space gives 3 bar (Boyle).
+const TYRE = 3, FLOOR = 380, UP = 225, DOWN = 372;
+const faceAt = u => M.lerp(UP, DOWN, u), space = u => (FLOOR - faceAt(u)) / (FLOOR - UP), squeezed = u => Math.min(1 / space(u), TYRE);
+const OPENS = (FLOOR - (FLOOR - UP) / TYRE - UP) / (DOWN - UP); // the handle position where the barrel reaches the tyre's pressure
+// Two compositions of the same pump. Only where the pieces stand changes: x of the barrel, the valve and the tyre.
+const LAYOUT = {
+  wide: { barrel: 150, valve: 420, tyre: 610, box: { w: 730, h: 452, view: '0 -4 730 452' } },
+  tall: { barrel: 100, valve: 262, tyre: 414, box: { w: 546, h: 452, view: '-24 -4 546 452' } }
+};
+const dots = (list, r = 4.5) => list.map(p => `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${r}" fill="var(--accent)"${p.o < 1 ? ` opacity="${p.o.toFixed(2)}"` : ''}/>`).join('');
+const inTyre = (L, i) => { const late = i >= 30, a = i * 2.4 + (late ? 1.1 : 0), r = late ? 70 * Math.sqrt((i - 29.3) / 15) : 74 * Math.sqrt((i + .5) / 30); return { x: L.tyre + Math.cos(a) * r, y: 300 + Math.sin(a) * r }; }; // spread over the round space; the late ones land in between
+
+// u: handle · open: valve (0–1) · gone(i), fresh(i): how far dot i is on its way to the tyre, or in from outside
+function pump(L, { u, bars = squeezed(u), open = 0, gone = () => 0, fresh = () => 1, arrived = 0, push = 0, enter = () => null, t, n }) {
+  const B = L.barrel, V = L.valve, T = L.tyre, face = faceAt(u), top = face - 24, grip = face - 200, mid = B + 50, bar = p => t('bar', { p: n(p, { maximumFractionDigits: 1 }) });
+  const out = { x: B + 88, y: 368 }, seat = { x: V + 6, y: 300 };
+  const air = Array.from({ length: 18 }, (_, i) => {
+    const home = { x: B + 12 + M.seeded(3, i) * 76, y: face + 7 + Math.max(0, FLOOR - face - 14) * ((i * 7 % 18 + .5) / 18) };
+    const g = gone(i), f = fresh(i);
+    if (g > 0) { // out of the barrel, along the hose, round the ball, into the tyre
+      const end = inTyre(L, 30 + i), leg = (a, b) => M.segment(g, a, b), p = { x: V + 80, y: 300 };
+      if (g < .2) return { x: M.lerp(home.x, out.x, leg(0, .2)), y: M.lerp(home.y, out.y, leg(0, .2)) };
+      if (g < .55) return M.cubic(out, { x: B + 170, y: 368 }, { x: V - 60, y: 300 }, seat, leg(.2, .55));
+      return g < .75 ? { x: M.lerp(seat.x, p.x, leg(.55, .75)), y: 300 + 19 * Math.sin(Math.PI * leg(.55, .75)) } : { x: M.lerp(p.x, end.x, leg(.75, 1)), y: M.lerp(p.y, end.y, leg(.75, 1)) };
+    }
+    return f < 1 ? { x: M.lerp(i % 2 ? B + 95 : B + 5, home.x, f), y: M.lerp(top - 14, home.y, f), o: f > 0 ? 1 : 0 } : home;
+  });
+  const inside = Array.from({ length: 30 + arrived }, (_, i) => inTyre(L, i));
+  const handle = `M${mid - 62} ${grip} q0 -13 13 -13 h98 q13 0 13 13 q0 13 -13 13 h-43 V${top} H${B + 96} V${face} H${B + 4} V${top} H${mid - 6} V${grip + 13} h-43 q-13 0 -13 -13 Z`;
+  return K.circle({ cx: T, cy: 300, r: 100, fill: 'var(--line)', stroke: 'var(--muted)', width: 2.4 }) + K.circle({ cx: T, cy: 300, r: 84, fill: 'var(--surface)', stroke: 'var(--muted)', seed: 4 }) +
+    K.part({ d: `M${B - 12} 206 V394 H${B + 112} V206 H${B + 100} V382 H${B} V206 Z`, fill: 'var(--line)', qa: 'barrel' }) +
+    K.part({ d: `M${B + 97} 358 C${B + 170} 358 ${V - 60} 288 ${V} 288 V274 H${V + 60} V288 H${T - 82} V312 H${V + 60} V326 H${V} V312 C${V - 60} 312 ${B + 170} 380 ${B + 97} 380`, glow: 0, qa: 'hose' }) +
+    dots(inside) + dots(air) +
+    K.part({ d: handle, glow: push, tone: 'warm', qa: 'handle' }) +
+    K.circle({ cx: V + 16 + 22 * open, cy: 300, r: 13, fill: open > .5 ? 'var(--good-soft)' : 'var(--surface)', stroke: open > .5 ? 'var(--good)' : 'var(--ink)', width: 3, seed: 2 }) +
+    K.label({ x: mid + 78, y: grip, anchor: 'start', text: t('handle'), qa: 'handle-name', glow: push, tone: 'warm', enter: enter(0) }) +
+    K.label({ x: B - 34, y: top - 26, anchor: 'end', text: t('piston'), to: { x: B + 10, y: top + 12 }, qa: 'piston', enter: enter(1) }) +
+    K.label({ x: V + 30, y: 204, text: t('valve'), sub: t(open > .5 ? 'open' : 'closed'), to: { x: V + 30, y: 276 }, glow: open, tone: 'good', qa: 'valve', enter: enter(2) }) +
+    K.label({ x: T, y: 172, text: t('tyre'), qa: 'tyre', enter: enter(3) }) +
+    K.label({ x: mid, y: 416, text: bar(bars), glow: push, tone: 'warm', qa: 'barrel-pressure', enter: enter(1) }) + K.label({ x: T, y: 422, text: bar(TYRE), qa: 'tyre-pressure', enter: enter(3) });
+}
+// What each step does with the pump. Everything is computed from the step and its time.
+function moment(k, time) {
+  const go = (a, b) => M.segment(time, a, b, M.easeInOutCubic);
+  if (k === 0) return { u: 0, enter: i => M.enter(time, .1 + i * .15, .5) };
+  if (k === 1) return { u: OPENS * go(.2, 1.6), push: M.segment(time, .1, .3) };
+  if (k === 2) return { u: M.lerp(OPENS, 1, go(.2, 1.4)), open: M.segment(time, .1, .35), push: 1, gone: i => i < 15 ? M.segment(time, .3 + i * .07, 1.1 + i * .07) : 0 };
+  // Going up, the little air that was left spreads out until it is as weak as the air outside, which then comes in.
+  const u = 1 - go(.3, 1.6);
+  return { u, bars: Math.max(1, TYRE * space(1) / space(u)), open: 1 - M.segment(time, 0, .2), arrived: 15, fresh: i => i < 15 ? M.segment(time, .5 + i * .07, 1.1 + i * .07, M.easeOutCubic) : 1 };
+}
+
+const stroke = {
+  id: 'stroke', kind: 'diagram',
+  kicker: { en: 'The mechanism', 'pt-BR': 'O mecanismo', es: 'El mecanismo' },
+  title: { en: 'One push of the pump', 'pt-BR': 'Uma bombada', es: 'Un golpe de bomba' },
+  sources: ['boyle'],
+  steps: [
+    { id: 'full', duration: 1.1, label: { en: 'Handle up: the barrel is full of ordinary air. A ball closes the way into the tyre.', 'pt-BR': 'Alça em cima: o cilindro está cheio de ar comum. Uma esfera fecha a passagem para o pneu.', es: 'Mango arriba: el cilindro está lleno de aire normal. Una bola cierra el paso al neumático.' } },
+    { id: 'squeeze', duration: 1.9, label: { en: 'You push. The same air has to fit in a third of the space, so it pushes back three times as hard.', 'pt-BR': 'Você empurra. O mesmo ar precisa caber em um terço do espaço e passa a empurrar de volta com o triplo da força.', es: 'Empujas. El mismo aire tiene que caber en un tercio del espacio y empuja de vuelta con el triple de fuerza.' } },
+    { id: 'in', duration: 2.4, label: { en: 'Now it matches the tyre. A little more, and the air moves the ball aside and goes in.', 'pt-BR': 'Agora ele se iguala ao pneu. Um pouco mais, e o ar afasta a esfera e entra.', es: 'Ahora iguala al neumático. Un poco más, y el aire aparta la bola y entra.' } },
+    { id: 'refill', duration: 2.3, label: { en: 'You pull up. The tyre’s air pushes the ball shut, and new air slips past the piston.', 'pt-BR': 'Você puxa. O ar do pneu empurra a esfera e fecha a passagem, e ar novo entra pelas bordas do êmbolo.', es: 'Tiras hacia arriba. El aire del neumático cierra la bola y entra aire nuevo por los bordes del émbolo.' } }
+  ],
+  render({ state, time, t, n }) {
+    const now = { ...moment(state.step, time), t, n };
+    return { html: K.diagram(pump(LAYOUT.wide, now), { ...LAYOUT.wide.box, narrow: { body: pump(LAYOUT.tall, now), ...LAYOUT.tall.box } }) };
+  }
+};
+// A new case on the same drawing: the push stops half way. draw() at time 0 is the situation, and gives nothing away.
+const HALF = (FLOOR - (FLOOR - UP) / 2 - UP) / (DOWN - UP);
+const half = K.quiz({
+  id: 'half',
+  kicker: { en: 'Your turn', 'pt-BR': 'Sua vez', es: 'Tu turno' },
+  title: { en: 'And with half a push?', 'pt-BR': 'E com meia bombada?', es: '¿Y con medio golpe?' }, sources: ['boyle'],
+  question: { en: 'You push only until the air has half the space. The tyre is at 3 bar. What does the air do?', 'pt-BR': 'Você empurra só até o ar ficar com metade do espaço. O pneu está com 3 bar. O que o ar faz?', es: 'Empujas solo hasta que el aire tiene la mitad del espacio. El neumático está a 3 bar. ¿Qué hace el aire?' },
+  hint: { en: 'It starts at 1 bar. Which side of the ball pushes harder?', 'pt-BR': 'Ele começa com 1 bar. Que lado da esfera empurra mais?', es: 'Empieza a 1 bar. ¿Qué lado de la bola empuja más?' },
+  correct: 'stays', options: [
+    { value: 'stays', label: { en: 'It stays in the barrel', 'pt-BR': 'Fica no cilindro', es: 'Se queda en el cilindro' } },
+    { value: 'enters', label: { en: 'Half of it goes in', 'pt-BR': 'Metade dele entra', es: 'Entra la mitad' } },
+    { value: 'returns', label: { en: 'The tyre’s air comes back', 'pt-BR': 'O ar do pneu volta', es: 'Vuelve el aire del neumático' } }],
+  feedback: {
+    stays: { en: 'Yes. Half the space gives 2 bar, and the tyre pushes the ball with 3. Nothing goes in until the barrel passes 3.', 'pt-BR': 'Isso. Metade do espaço dá 2 bar, e o pneu empurra a esfera com 3. Nada entra até o cilindro passar de 3.', es: 'Eso es. La mitad del espacio da 2 bar, y el neumático empuja la bola con 3. No entra nada hasta que el cilindro pasa de 3.' },
+    enters: { en: 'Half the space is not half the air. The barrel reaches 2 bar, the tyre has 3, and the ball stays shut.', 'pt-BR': 'Metade do espaço não é metade do ar. O cilindro chega a 2 bar, o pneu tem 3, e a esfera continua fechada.', es: 'La mitad del espacio no es la mitad del aire. El cilindro llega a 2 bar, el neumático tiene 3 y la bola sigue cerrada.' },
+    returns: { en: 'The tyre does push harder, 3 bar against 2, but that push is what holds the ball shut.', 'pt-BR': 'O pneu empurra mais, 3 bar contra 2, mas é esse empurrão que mantém a esfera fechada.', es: 'El neumático sí empuja más, 3 bar contra 2, pero ese empuje es lo que mantiene la bola cerrada.' }
+  },
+  visual: { seconds: 1.5, draw: ({ time, t, n }) => K.diagram(pump(LAYOUT.tall, { u: HALF * M.segment(time, .1, 1.3, M.easeInOutCubic), push: M.segment(time, 0, .2), t, n }), LAYOUT.tall.box) }
+});
+window.lesson = LessonPlayer.create({
+  root: '#lesson', langs: ['en', 'pt-BR', 'es'],
+  title: { en: 'Example · A bicycle pump', 'pt-BR': 'Exemplo · Uma bomba de bicicleta', es: 'Ejemplo · Una bomba de bicicleta' },
+  text: { // the pieces, used on both screens
+    handle: { en: 'Handle', 'pt-BR': 'Alça', es: 'Mango' }, piston: { en: 'Piston', 'pt-BR': 'Êmbolo', es: 'Émbolo' },
+    valve: { en: 'Valve', 'pt-BR': 'Válvula', es: 'Válvula' }, tyre: { en: 'Tyre', 'pt-BR': 'Pneu', es: 'Neumático' },
+    bar: { same: '{p} bar' }, open: { en: 'open', 'pt-BR': 'aberta', es: 'abierta' }, closed: { en: 'closed', 'pt-BR': 'fechada', es: 'cerrada' }
+  },
+  sources: [{ id: 'boyle', title: { en: 'Boyle’s law (NASA)', 'pt-BR': 'Lei de Boyle (NASA)', es: 'Ley de Boyle (NASA)' }, url: 'https://www1.grc.nasa.gov/beginners-guide-to-aeronautics/boyles-law/', note: { en: 'At the same temperature, half the space doubles the pressure. Pressures here count from zero, so outside air is about 1 bar. The air’s warming is left out.', 'pt-BR': 'Na mesma temperatura, metade do espaço dobra a pressão. Aqui as pressões contam a partir do zero: o ar de fora tem cerca de 1 bar. O aquecimento do ar ficou de fora.', es: 'A la misma temperatura, la mitad del espacio duplica la presión. Aquí las presiones cuentan desde cero: el aire de fuera tiene cerca de 1 bar. No se tiene en cuenta que el aire se calienta.' } }],
+  slides: [stroke, half]
+});
+</script></body></html>

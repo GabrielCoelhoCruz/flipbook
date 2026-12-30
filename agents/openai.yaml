@@ -1,0 +1,4 @@
+interface:
+  display_name: "Flipbook"
+  short_description: "Learn with guided screens, realistic mocks and animations"
+  default_prompt: "Use $flipbook to create an HTML lesson about what I want to learn today."

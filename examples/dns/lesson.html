@@ -1,0 +1,496 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>How DNS works</title>
+<link rel="stylesheet" href="../../templates/player.css">
+<style>
+/* Thesis: questions and referrals between servers. Teal = entities; amber = what is happening now. */
+:root { --accent:light-dark(#0f766e,#5fd4c8); --warm:light-dark(#e8890c,#f5a524) }
+.sc-visual > .sc-full { flex:1; height:100%; min-width:0; padding:0 }
+svg .bx { fill:var(--surface); stroke:var(--accent); stroke-width:2.5 }
+svg .bx.on { fill:var(--warm-soft); stroke:var(--warm); stroke-width:4 }
+svg .bt { font-weight:680; fill:var(--ink); text-anchor:middle; dominant-baseline:central }
+svg .bs { font-weight:520; fill:var(--muted); text-anchor:middle; dominant-baseline:central }
+svg .ed { stroke:var(--line); stroke-width:4; stroke-linecap:round }
+svg .ed.on { stroke:var(--warm); stroke-width:5 }
+svg .note { font-weight:650; fill:var(--accent-ink); dominant-baseline:central }
+svg .noteW { font-weight:700; fill:var(--warm-ink); dominant-baseline:central }
+svg .mono { font-family:var(--mono)!important }
+svg .lab { font-weight:600; fill:var(--muted); dominant-baseline:central }
+svg .pill { fill:var(--accent-soft) }
+svg .pill.on { fill:var(--warm-soft); stroke:var(--warm); stroke-width:3 }
+svg .pt { font-weight:650; fill:var(--accent-ink); text-anchor:middle; dominant-baseline:central }
+svg .pt.on { fill:var(--warm-ink) }
+.err { width:min(560px,100%); border:1px solid var(--line); border-radius:16px; background:var(--surface); box-shadow:0 14px 40px var(--shadow); overflow:hidden; text-align:start }
+.err-bar { display:flex; align-items:center; gap:10px; padding:10px 14px; background:var(--bg); border-bottom:1px solid var(--line); font-size:15px }
+.err-bar span { flex:1; padding:6px 12px; border-radius:99px; background:var(--surface); color:var(--ink); font-family:var(--mono) }
+.err-bar em { font-style:normal; font-size:12px; font-weight:600; color:var(--muted); padding:2px 8px; border-radius:6px; background:var(--surface) }
+.err-body { padding:18px 22px 20px }
+.err-body b { display:block; font-size:21px }
+.err-body code { display:inline-block; margin-top:10px; font:600 15px var(--mono); color:var(--muted); letter-spacing:.02em }
+.lp[data-kind=practice] .sc-center { gap:16px }
+.lp[data-kind=mock] .mock { max-width:1000px; font-size:19px }
+/* Nothing moves while it is being read: the terminal grows downwards; the practice does not rise when the feedback enters. */
+.lp[data-kind=mock] .sc-center { justify-content:flex-start; padding-top:clamp(16px,4vh,48px) }
+.lp[data-kind=practice] .lp-stage { justify-content:flex-start; padding-top:clamp(8px,4vh,40px) }
+.lp[data-kind=practice] .sc-center { justify-content:flex-start }
+.lp[data-kind=mock] .mock pre { min-height:320px }
+.lp[data-kind=summary] .sc-card { padding:34px 30px } .lp[data-kind=summary] .sc-card p { font-size:25px } .lp[data-kind=summary] .sc-card span { font-size:18px }
+@media (max-width:760px) { .err-body code { font-size:12px } .err-body b { font-size:18px }
+  .lp[data-kind=mock] .sc-center { padding:10px } .lp[data-kind=mock] .mock { font-size:11.5px } .lp[data-kind=mock] .mock pre { padding:14px 12px; min-height:200px }
+  .lp[data-kind=summary] .sc-cards { gap:12px; padding:14px } .lp[data-kind=summary] .sc-card { padding:18px 20px } .lp[data-kind=summary] .sc-card b { font-size:28px; margin-bottom:6px } .lp[data-kind=summary] .sc-card p { font-size:18px } .lp[data-kind=summary] .sc-card span { font-size:15px }
+  .lp[data-kind=practice] .lp-choice { padding:11px 16px; font-size:16px } .lp[data-kind=practice] .lp-inputs { margin:4px 0 12px } .lp[data-kind=practice] .sc-question .sc-say { font-size:22px } .err-body { padding:12px 16px 14px } }
+</style></head><body><div id="lesson"></div>
+<script src="../../templates/motion.js"></script><script src="../../templates/kit.js"></script><script src="../../templates/player.js"></script><script>
+const M = LessonMotion, K = LessonKit, esc = M.escape;
+// ---------- Single case (synthetic values, the same on every screen) ----------
+const CASE = { name: 'padaria.com.br', ip: '203.0.113.42', ns: 'ns1.padaria.com.br', ttlA: 5, ttlNS: 60 }; // TTL in minutes (300 s and 3600 s)
+
+// ---------- Shared drawing ----------
+const localT = (state, time, k) => state.step > k ? 1e9 : state.step === k ? time : -1;
+// Box: an entity with a title and an optional subtitle. Font sizes come from the layout (wide/tall).
+function box(b, { title, sub = '', on = false, dim = false, qa, L }) {
+  const ts = L.title, ss = L.sub, ty = sub ? b.y - ss * .55 : b.y;
+  return `<g opacity="${dim ? .38 : 1}"><rect data-qa-box class="bx ${on ? 'on' : ''}" x="${b.x - b.w / 2}" y="${b.y - b.h / 2}" width="${b.w}" height="${b.h}" rx="18"/>
+    <text class="bt" x="${b.x}" y="${ty}" font-size="${ts}" data-qa-text="${qa}">${title}</text>
+    ${sub ? `<text class="bs" x="${b.x}" y="${b.y + ts * .62}" font-size="${ss}" data-qa-text="${qa}-sub">${sub}</text>` : ''}</g>`;
+}
+// Connection points between two boxes, following the layout's direction.
+function ends(L, a, b) {
+  return L.flow === 'h' ? [{ x: a.x + a.w / 2, y: a.y }, { x: b.x - b.w / 2, y: b.y }] : [{ x: a.x, y: a.y + a.h / 2 }, { x: b.x, y: b.y - b.h / 2 }];
+}
+const line = (p, on) => `<line class="ed ${on ? 'on' : ''}" x1="${p[0].x}" y1="${p[0].y}" x2="${p[1].x}" y2="${p[1].y}"/>`;
+// The message: an amber dot travelling along the edge. Position = f(local time), nothing accumulates.
+function token(p, u, back = false) {
+  if (u <= 0 || u >= 1) return '';
+  const [a, b] = back ? [p[1], p[0]] : p, e = M.easeInOutCubic(u);
+  return `<circle cx="${M.lerp(a.x, b.x, e).toFixed(1)}" cy="${M.lerp(a.y, b.y, e).toFixed(1)}" r="14" fill="var(--warm)" stroke="var(--surface)" stroke-width="3"/>`;
+}
+const ring = (b, t, at) => { const v = M.pulse(t, at, .55); return v > .01 ? `<rect x="${b.x - b.w / 2 - 10 * v}" y="${b.y - b.h / 2 - 10 * v}" width="${b.w + 20 * v}" height="${b.h + 20 * v}" rx="${18 + 8 * v}" fill="none" stroke="var(--warm)" stroke-width="3" opacity="${(1 - v * .4).toFixed(2)}"/>` : ''; };
+function note(x, y, text, t, at, { cls = 'note', size, anchor = 'middle', qa }) {
+  const e = M.enter(t, at, .45, 8);
+  return e.opacity > 0 ? `<text class="${cls}" x="${x}" y="${y + e.y}" opacity="${e.opacity.toFixed(3)}" font-size="${size}" text-anchor="${anchor}" data-qa-text="${qa}">${text}</text>` : '';
+}
+// Two drawings of the same model: wide (desktop) and tall (phone). CSS shows one of them.
+function dual(build, WIDE, TALL) {
+  return K.diagram(build(WIDE), { w: WIDE.w, h: WIDE.h, narrow: { body: build(TALL), w: TALL.w, h: TALL.h } });
+}
+
+// ---------- Texts used on several screens ----------
+const TEXT = {
+  siteName: { same: CASE.name }, nsName: { same: CASE.ns },
+  you: { en: 'You', 'pt-BR': 'Você' }, browser: { en: 'browser', 'pt-BR': 'navegador' }, resolver: { en: 'Resolver', 'pt-BR': 'Resolvedor' },
+  root: { en: 'Root', 'pt-BR': 'Raiz' }, rootJob: { en: 'top of the tree', 'pt-BR': 'topo da árvore' },
+  br: { same: '.br' }, brJob: { en: 'looks after com.br', 'pt-BR': 'cuida do com.br' }, authoritative: { en: 'Authoritative', 'pt-BR': 'Autoritativo' },
+  oneQuestion: { en: '1 question', 'pt-BR': '1 pergunta' }, questions: { en: '{count} questions', 'pt-BR': '{count} perguntas' }
+};
+const PRACTICE = { en: 'Your turn', 'pt-BR': 'Sua vez' }, IN_PRACTICE = { en: 'In practice', 'pt-BR': 'Na prática' }, NEW_TERM = { en: 'New term', 'pt-BR': 'Termo novo' };
+const counted = (t, n, count) => count === 1 ? t('oneQuestion') : t('questions', { count: n(count) });
+
+// ---------- Screen 1 · opening ----------
+const opening = {
+  id: 'opening', kind: 'opening', kicker: { same: 'DNS' }, title: { en: 'What happens before the site opens?', 'pt-BR': 'O que acontece antes de o site abrir?' },
+  text: {
+    youType: { en: 'you type', 'pt-BR': 'você digita' }, bakery: { same: 'Padaria' }, pageOpens: { en: 'the page opens', 'pt-BR': 'a página abre' },
+    type: { en: 'You type a name and press Enter. In less than a second, the page appears.', 'pt-BR': 'Você digita um nome e aperta Enter. Em menos de um segundo, a página aparece.' },
+    question: { en: 'But, between Enter and the page, the computer has to find something out.', 'pt-BR': 'Mas, entre o Enter e a página, o computador precisa descobrir uma coisa.' }
+  },
+  steps: [{ id: 'type', duration: 1.9 }, { id: 'question', duration: 1.1 }],
+  render({ state, time, t }) {
+    const t0 = localT(state, time, 0), t1 = localT(state, time, 1);
+    const typed = M.typed(CASE.name, t0, .3, 14), bar = M.enter(t0, 0, .45), site = M.enter(t0, 1.35, .5);
+    const q = M.enter(t1, .1, .45), qp = M.pulse(t1, .55, .5);
+    // Address bar (b), question mark (q) and page (p): side by side on a desktop, stacked on a phone.
+    const build = L => {
+      const { b, p, q: c } = L;
+      return `<g ${K.rise(bar)}><rect x="${b.x}" y="${b.y}" width="390" height="84" rx="42" fill="var(--bg)" stroke="var(--line)" stroke-width="2.5"/>
+        <circle cx="${b.x + 42}" cy="${b.y + 42}" r="12" fill="none" stroke="var(--faint)" stroke-width="3"/><line x1="${b.x + 50}" y1="${b.y + 50}" x2="${b.x + 58}" y2="${b.y + 58}" stroke="var(--faint)" stroke-width="3"/>
+        <text x="${b.x + 74}" y="${b.y + 42}" font-size="32" font-weight="600" fill="var(--ink)" dominant-baseline="central" translate="no" data-qa-text="address">${esc(typed)}${typed.length < CASE.name.length && t0 >= .3 ? '|' : ''}</text>
+        <text class="lab" x="${b.x + 195}" y="${b.y + 126}" font-size="28" text-anchor="middle" data-qa-text="you">${t('youType')}</text></g>
+      <g ${K.rise(site)}><g transform="translate(${p.x} ${p.y}) scale(${p.k})"><rect width="250" height="300" rx="20" fill="var(--surface)" stroke="var(--line)" stroke-width="2.5"/>
+        <rect width="250" height="44" rx="20" fill="var(--accent-soft)"/><rect y="24" width="250" height="20" fill="var(--accent-soft)"/>
+        <text x="125" y="90" font-size="34" font-weight="720" fill="var(--accent-ink)" text-anchor="middle" data-qa-text="bakery">${t('bakery')}</text>
+        <rect x="32" y="128" width="186" height="14" rx="7" fill="var(--line)"/><rect x="32" y="156" width="150" height="14" rx="7" fill="var(--line)"/>
+        <rect x="32" y="196" width="186" height="72" rx="12" fill="var(--warm-soft)"/></g>
+        <text class="lab" x="${p.x + 125 * p.k}" y="${p.y + 300 * p.k + 38}" font-size="28" text-anchor="middle" data-qa-text="site">${t('pageOpens')}</text></g>
+      <g opacity="${q.opacity.toFixed(3)}"><line x1="${c.x1}" y1="${c.y1}" x2="${c.x2}" y2="${c.y2}" stroke="var(--warm)" stroke-width="5" stroke-dasharray="4 12" stroke-linecap="round"/>
+        <circle cx="${c.x}" cy="${c.y}" r="${(38 + 6 * qp).toFixed(1)}" fill="var(--warm)"/><text x="${c.x}" y="${c.y + 2}" font-size="46" font-weight="800" fill="#14161b" text-anchor="middle" dominant-baseline="central" data-qa-text="question-mark">?</text></g>`;
+    };
+    const WIDE = { w: 820, h: 412, b: { x: 10, y: 150 }, p: { x: 560, y: 40, k: 1 }, q: { x: 480, y: 192, x1: 420, y1: 192, x2: 540, y2: 192 } };
+    const TALL = { w: 420, h: 560, b: { x: 15, y: 6 }, p: { x: 116, y: 270, k: .75 }, q: { x: 210, y: 215, x1: 210, y1: 168, x2: 210, y2: 262 } };
+    return { html: dual(build, WIDE, TALL), caption: t(state.step === 0 ? 'type' : 'question') };
+  }
+};
+
+// ---------- Screen 2 · mock: short dig ----------
+const dig = {
+  id: 'dig', kind: 'mock', kicker: IN_PRACTICE, title: { en: 'The question, asked in a terminal', 'pt-BR': 'A pergunta, feita num terminal' }, sources: ['dig', 'rfc5737'],
+  text: {
+    type: { en: 'The dig command asks the same thing the browser asks: who is {name}?', 'pt-BR': 'O comando dig faz a mesma pergunta que o navegador faz: quem é {name}?' },
+    answer: { en: 'The answer is not a page: it is a number, {ip}.', 'pt-BR': 'A resposta não é uma página: é um número, {ip}.' }
+  },
+  steps: [{ id: 'type', duration: 1.9 }, { id: 'answer', duration: 1.1 }],
+  render({ state, time, t }) {
+    const script = [
+      [{ type: true, text: `dig ${CASE.name} +noall +answer`, at: .25, cps: 24 }],
+      [{ text: '; <<>> DiG 9.10.6 <<>> padaria.com.br +noall +answer', at: .1, cls: 'p' }, { text: `${CASE.name}.  300  IN  A  ${CASE.ip}`, at: .35, cls: 's', hl: .7 }]
+    ];
+    return { html: K.terminal(state, time, script, { title: 'Terminal' }), caption: state.step === 0 ? t('type', { name: t('siteName') }) : t('answer', { ip: CASE.ip }) };
+  }
+};
+
+// ---------- Screen 3 · explain: IP address ----------
+const ip = {
+  id: 'ip', kind: 'explain', kicker: NEW_TERM, title: { en: 'On the internet, every server has a number', 'pt-BR': 'Na internet, cada servidor tem um número' }, sources: ['rfc1035', 'rfc5737'],
+  text: {
+    server: { en: 'the site’s server', 'pt-BR': 'servidor do site' }, illustrative: { en: 'illustrative value', 'pt-BR': 'valor ilustrativo' },
+    say: { en: 'Computers find each other by an <span style="white-space:nowrap"><span class="sc-term">IP address</span>:</span> a number, like a phone’s.', 'pt-BR': 'Computadores se acham por um <span style="white-space:nowrap"><span class="sc-term">endereço IP</span>:</span> um número, como um telefone.' },
+    number: { en: 'That number is the address of the server where the site is stored.', 'pt-BR': 'Esse número é o endereço do servidor onde o site está guardado.' },
+    name: { en: 'Names are for people; the network only knows how to deliver to numbers.', 'pt-BR': 'Nomes são para pessoas; a rede só sabe entregar para números.' }
+  },
+  steps: [{ id: 'number', duration: 1.2 }, { id: 'name', duration: 1.1 }],
+  render({ state, time, t }) {
+    const t0 = localT(state, time, 0), t1 = localT(state, time, 1);
+    const s = M.enter(t0, .1, .5), tag = M.enter(t0, .45, .5), nm = M.enter(t1, .1, .5), eq = M.enter(t1, .45, .45);
+    const rack = [0, 1, 2].map(i => `<rect x="60" y="${150 + i * 62}" width="170" height="50" rx="10" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="2.5"/><circle cx="200" cy="${175 + i * 62}" r="7" fill="var(--accent)"/>`).join('');
+    const visual = `<svg viewBox="0 0 560 370" role="img"><g ${K.rise(s)}>${rack}<text class="lab" x="145" y="348" font-size="22" text-anchor="middle" data-qa-text="server">${t('server')}</text></g>
+      <g ${K.rise(tag)}><rect x="270" y="200" width="270" height="76" rx="16" fill="var(--warm-soft)" stroke="var(--warm)" stroke-width="3"/>
+        <text x="405" y="238" font-size="32" font-weight="760" fill="var(--ink)" text-anchor="middle" dominant-baseline="central" class="mono" data-qa-text="ip">${CASE.ip}</text>
+        <text class="lab" x="405" y="305" font-size="20" text-anchor="middle" data-qa-text="illustrative">${t('illustrative')}</text></g>
+      <g ${K.rise(nm)}><text x="405" y="70" font-size="32" font-weight="700" fill="var(--accent-ink)" text-anchor="middle" data-qa-text="name">${t('siteName')}</text></g>
+      <g opacity="${eq.opacity.toFixed(3)}"><text x="405" y="140" font-size="40" font-weight="700" fill="var(--muted)" text-anchor="middle" dominant-baseline="central">=</text></g></svg>`;
+    return { html: K.split({ say: t('say'), sub: t(state.step === 0 ? 'number' : 'name'), visual }) };
+  }
+};
+
+// ---------- Screen 4 · explain: DNS as an address book ----------
+const dns = {
+  id: 'dns', kind: 'explain', kicker: NEW_TERM, title: { en: 'DNS: the address book that turns names into numbers', 'pt-BR': 'DNS: a agenda que troca nomes por números' }, sources: ['rfc1034'],
+  text: {
+    say: { en: '<span class="sc-term">DNS</span> answers: this name goes with this number.', 'pt-BR': 'O <span class="sc-term">DNS</span> responde: este nome corresponde a este número.' },
+    list: { en: 'Think of a contact list: the name on one side, the number on the other.', 'pt-BR': 'Pense numa agenda de contatos: o nome de um lado, o número do outro.' },
+    split: { en: 'Where the comparison stops: there is no single list. It is split among many servers.', 'pt-BR': 'Onde a comparação para: não existe uma agenda única. Ela é dividida entre muitos servidores.' }
+  },
+  steps: [{ id: 'list', duration: 1.3 }, { id: 'split', duration: 1.4 }],
+  render({ state, time, t }) {
+    const t0 = localT(state, time, 0), t1 = localT(state, time, 1), split = M.segment(t1, .15, 1.15, M.easeInOutCubic);
+    const rows = [['escola.com.br', '198.51.100.8'], [CASE.name, CASE.ip], ['livro.org', '192.0.2.15']];
+    const body = rows.map(([name, number], i) => {
+      const e = M.enter(t0, .1 + i * .14, .5), y0 = 60 + i * 92, y = M.lerp(y0, 20 + i * 132, split), x = M.lerp(20, [20, 70, 120][i], split);
+      const on = i === 1 && state.step === 0 && t0 > .8;
+      return `<g opacity="${e.opacity.toFixed(3)}" transform="translate(${x.toFixed(1)} ${(y + e.y).toFixed(1)})"><rect width="420" height="76" rx="${M.lerp(6, 16, split).toFixed(1)}" fill="${on ? 'var(--warm-soft)' : 'var(--surface)'}" stroke="${on ? 'var(--warm)' : 'var(--line)'}" stroke-width="${on ? 3 : 2}"/>
+        <text x="22" y="38" font-size="25" font-weight="650" fill="var(--ink)" dominant-baseline="central" translate="no" data-qa-text="name-${i}">${name}</text>
+        <text x="400" y="38" font-size="23" fill="var(--accent-ink)" text-anchor="end" dominant-baseline="central" class="mono" data-qa-text="number-${i}">${number}</text></g>`;
+    }).join('');
+    const frame = `<rect x="6" y="${M.lerp(40, 0, split)}" width="448" height="${M.lerp(310, 0, split)}" rx="18" fill="var(--bg)" opacity="${(1 - split).toFixed(3)}"/>`;
+    const tag = M.enter(t1, 1.1, .4);
+    const servers = [0, 1, 2].map(i => `<g opacity="${tag.opacity.toFixed(3)}"><rect x="${[460, 510, 560][i]}" y="${38 + i * 132}" width="18" height="40" rx="4" fill="var(--accent)"/></g>`).join('');
+    const visual = `<svg viewBox="0 0 600 400" role="img">${frame}${body}${servers}</svg>`;
+    return { html: K.split({ say: t('say'), sub: t(state.step === 0 ? 'list' : 'split'), visual }) };
+  }
+};
+
+// ---------- Screen 5 · diagram: the tree of names ----------
+const TREE = { // local coordinates of the tree (640 × 450); domain names are the same in every language
+  root: { x: 320, y: 40 }, org: { x: 100, y: 160, name: 'org' }, br: { x: 320, y: 160, name: 'br' }, com: { x: 540, y: 160, name: 'com' },
+  gov: { x: 180, y: 280, name: 'gov.br' }, combr: { x: 450, y: 280, name: 'com.br' }, shop: { x: 200, y: 400, name: 'loja.com.br' }, bakery: { x: 455, y: 400, name: 'padaria.com.br' }
+};
+const TREE_EDGES = [['root', 'org'], ['root', 'br'], ['root', 'com'], ['br', 'gov'], ['br', 'combr'], ['combr', 'shop'], ['combr', 'bakery']];
+const PATH = ['root', 'br', 'combr', 'bakery'];
+const tree = {
+  id: 'tree', kind: 'diagram', kicker: { en: 'How it is organized', 'pt-BR': 'Como é organizado' }, title: { en: 'Names form a tree', 'pt-BR': 'Os nomes formam uma árvore' }, sources: ['rfc1034', 'registrobr'],
+  text: {
+    rootNode: { en: '. root', 'pt-BR': '. raiz' }, direction: { en: '← read this way', 'pt-BR': '← sentido da leitura' }, refers: { en: 'refers to', 'pt-BR': 'indica' },
+    read: { en: 'Read the name from right to left: br, then com, then padaria.', 'pt-BR': 'Leia o nome da direita para a esquerda: br, depois com, depois padaria.' },
+    tree: { en: 'At the top is the root. Below it, br; then com.br; then the site.', 'pt-BR': 'No topo fica a raiz. Abaixo dela, o br; depois com.br; depois o site.' },
+    delegate: { en: 'No level knows everything: it only knows who looks after each name right below it.', 'pt-BR': 'Cada nível não sabe tudo: só sabe quem cuida de cada nome logo abaixo dele.' }
+  },
+  steps: [{ id: 'read', duration: 1.6 }, { id: 'tree', duration: 2.2 }, { id: 'delegate', duration: 1.4 }],
+  render({ state, time, t }) {
+    const t0 = localT(state, time, 0), t1 = localT(state, time, 1), t2 = localT(state, time, 2);
+    const parts = ['padaria', 'com', 'br'];
+    const build = L => {
+      const nm = L.name, [ox, oy] = L.tree;
+      // The name starts in the centre (step 0) and slides aside when the tree enters (step 1).
+      const move = state.step === 0 ? 0 : M.segment(t1, 0, .6, M.easeInOutCubic), e = M.enter(t0, 0, .45);
+      const cx = M.lerp(nm.start[0], nm.end[0], move), cy = M.lerp(nm.start[1], nm.end[1], move) + e.y, hw = nm.size * .56 * 7.2;
+      // Read from right to left: each label lights up in the order br → com → padaria.
+      const tone = i => { const lit = M.segment(t0, .3 + (2 - i) * .35, .55 + (2 - i) * .35); return lit > .5 && state.step === 0 ? 'var(--warm-ink)' : 'var(--accent-ink)'; };
+      const name = `<text x="${cx}" y="${cy}" opacity="${e.opacity.toFixed(3)}" font-size="${nm.size}" font-weight="760" text-anchor="middle" dominant-baseline="central" translate="no" data-qa-text="name">${parts.map((p, i) => `<tspan fill="${tone(i)}">${p}</tspan>`).join('<tspan fill="var(--muted)">.</tspan>')}</text>`;
+      const arrowO = state.step === 0 ? M.enter(t0, .3, .5).opacity : 0, ay = cy + nm.size * .95;
+      const arrow = `<g opacity="${arrowO.toFixed(3)}"><line x1="${cx + hw}" y1="${ay}" x2="${cx - hw + 10}" y2="${ay}" stroke="var(--warm)" stroke-width="4" stroke-linecap="round"/><path d="M${cx - hw} ${ay} l18 -11 v22 z" fill="var(--warm)"/>
+        <text class="lab" x="${cx}" y="${ay + nm.size * .8}" font-size="${L.label + 4}" text-anchor="middle" data-qa-text="direction">${t('direction')}</text></g>`;
+      const order = ['root', 'org', 'br', 'com', 'gov', 'combr', 'shop', 'bakery'];
+      const appear = id => M.enter(t1, .5 + order.indexOf(id) * .15, .5);
+      const onPath = id => PATH.includes(id);
+      const lit = state.step === 2 ? M.segment(t2, .1, 1.1) * 3 : 0; // how many edges of the path are already lit
+      const edges = TREE_EDGES.map(([a, b]) => {
+        const pa = TREE[a], pb = TREE[b], o = appear(b).opacity, k = PATH.indexOf(b) - 1;
+        const on = state.step === 2 && k >= 0 && lit >= k + .5 && onPath(a);
+        return `<line class="ed ${on ? 'on' : ''}" x1="${ox + pa.x}" y1="${oy + pa.y + 26}" x2="${ox + pb.x}" y2="${oy + pb.y - 26}" opacity="${o.toFixed(3)}"/>`;
+      }).join('');
+      const tags = state.step === 2 ? PATH.slice(1).map((b, k) => {
+        const a = PATH[k], pa = TREE[a], pb = TREE[b], e = M.enter(t2, .35 + k * .33, .4, 6);
+        return `<text class="noteW" x="${ox + (pa.x + pb.x) / 2 + (k === 1 ? 44 : 18)}" y="${oy + (pa.y + pb.y) / 2 - (k === 1 ? 10 : k === 0 ? -14 : 0) + e.y}" font-size="${L.label}" opacity="${e.opacity.toFixed(3)}" data-qa-text="refers-${k}">${t('refers')}</text>`;
+      }).join('') : '';
+      const nodes = Object.entries(TREE).map(([id, node]) => {
+        const label = node.name || t('rootNode'), e = appear(id), w = label.length * L.node * .6 + 36, on = state.step >= 1 && onPath(id);
+        return `<g opacity="${(e.opacity * (onPath(id) ? 1 : .6)).toFixed(3)}" transform="translate(0 ${e.y.toFixed(2)})"><rect x="${ox + node.x - w / 2}" y="${oy + node.y - 26}" width="${w}" height="52" rx="26" class="pill ${on && (state.step === 2 || id === 'root') ? 'on' : ''}"/>
+          <text class="pt ${on && (state.step === 2 || id === 'root') ? 'on' : ''}" x="${ox + node.x}" y="${oy + node.y}" font-size="${L.node}" ${node.name ? 'translate="no"' : ''} data-qa-text="node-${id}">${label}</text></g>`;
+      }).join('');
+      return name + arrow + edges + nodes + tags;
+    };
+    const WIDE = { w: 1120, h: 520, name: { start: [560, 230], end: [215, 250], size: 52 }, tree: [470, 30], label: 22, node: 26 };
+    const TALL = { w: 640, h: 640, name: { start: [320, 280], end: [320, 50], size: 48 }, tree: [0, 170], label: 22, node: 26 };
+    return { html: dual(build, WIDE, TALL), caption: t(['read', 'tree', 'delegate'][state.step]) };
+  }
+};
+
+// ---------- Layouts of the search screens (wide and tall) ----------
+const SEARCH_WIDE = { w: 1090, h: 590, flow: 'h', title: 28, sub: 20, noteSize: 24,
+  you: { x: 130, y: 280, w: 220, h: 96 }, res: { x: 480, y: 280, w: 240, h: 96 },
+  srv: [{ x: 930, y: 75, w: 300, h: 96 }, { x: 930, y: 280, w: 300, h: 96 }, { x: 930, y: 485, w: 300, h: 96 }] };
+const SEARCH_TALL = { w: 600, h: 840, flow: 'v', title: 28, sub: 22, noteSize: 24,
+  you: { x: 300, y: 60, w: 220, h: 90 }, res: { x: 300, y: 330, w: 260, h: 96 },
+  srv: [{ x: 92, y: 690, w: 180, h: 90 }, { x: 288, y: 690, w: 180, h: 90 }, { x: 492, y: 690, w: 204, h: 90 }] };
+const SRV = [{ title: 'root', sub: 'rootJob', qa: 'root' }, { title: 'br', sub: 'brJob', qa: 'br' }, { title: 'authoritative', sub: 'nsName', qa: 'authoritative' }];
+const server = (j, L, t) => ({ title: t(SRV[j].title), sub: L.flow === 'h' ? t(SRV[j].sub) : '', qa: SRV[j].qa, L });
+// Where the notes go: below the box in both layouts (in the tall one the servers are at the bottom).
+const below = (b, L) => ({ x: b.x, y: b.y + b.h / 2 + L.noteSize * 1.1, anchor: 'middle' });
+
+// ---------- Screen 6 · explain: the two roles ----------
+const roles = {
+  id: 'roles', kind: 'explain', kicker: { en: 'New terms', 'pt-BR': 'Termos novos' }, title: { en: 'Two roles: who asks and who knows', 'pt-BR': 'Dois papéis: quem pergunta e quem sabe' }, sources: ['rfc1034'],
+  text: {
+    sayResolver: { en: 'The <span class="sc-term">resolver</span> asks the questions for you.', 'pt-BR': 'O <span class="sc-term">resolvedor</span> faz as perguntas por você.' },
+    sayAuthoritative: { en: 'The <span class="sc-term">authoritative</span> server keeps the official answer for a name.', 'pt-BR': 'O servidor <span class="sc-term">autoritativo</span> guarda a resposta oficial de um nome.' },
+    subResolver: { en: 'Your computer hands it the question and waits. It usually belongs to your internet provider.', 'pt-BR': 'Seu computador entrega a pergunta a ele e espera. Em geral, ele é do seu provedor de internet.' },
+    subAuthoritative: { en: 'The one for {name} is called {ns}. That is where the number is written down.', 'pt-BR': 'O de {name} se chama {ns}. É ali que o número está anotado.' }
+  },
+  steps: [{ id: 'resolver', duration: 1.2 }, { id: 'authoritative', duration: 1.1 }],
+  render({ state, time, t }) {
+    const t0 = localT(state, time, 0), t1 = localT(state, time, 1), step = state.step;
+    const e = [0, 1, 2].map(i => M.enter(t0, .05 + i * .14, .5)), ea = M.enter(t1, .05, .5);
+    const build = L => {
+      const [you, res, aut] = L.b, p1 = ends(L, you, res), p2 = ends(L, res, aut), autO = (e[2].opacity * (step === 0 ? .6 : 1)).toFixed(3), n = L.ns;
+      return `<g opacity="${e[1].opacity.toFixed(3)}">${line(p1, step === 0)}</g>
+        <g ${K.rise(e[0])}>${box(you, { title: t('you'), qa: 'you', L })}</g>
+        <g ${K.rise(e[1])}>${box(res, { title: t('resolver'), on: step === 0, qa: 'resolver', L })}</g>
+        <g opacity="${autO}"><line class="ed ${step === 1 ? 'on' : ''}" x1="${p2[0].x}" y1="${p2[0].y}" x2="${p2[1].x}" y2="${p2[1].y}" stroke-dasharray="2 10"/></g>
+        <g opacity="${autO}">${box(aut, { title: t('authoritative'), on: step === 1, qa: 'authoritative', L })}</g>
+        <g opacity="${ea.opacity.toFixed(3)}"><text class="note mono" x="${n.x}" y="${n.y + ea.y}" font-size="${L.sub}" text-anchor="middle" data-qa-text="ns1">${t('nsName')}</text></g>`;
+    };
+    // A single upright drawing: You → Resolver → Authoritative, readable at both sizes.
+    const L = { w: 420, h: 486, flow: 'v', title: 30, sub: 24, b: [{ x: 210, y: 50, w: 200, h: 84 }, { x: 210, y: 210, w: 300, h: 90 }, { x: 210, y: 370, w: 300, h: 90 }], ns: { x: 210, y: 450 } };
+    const visual = K.diagram(build(L), { w: L.w, h: L.h });
+    return { html: K.split(step === 0 ? { say: t('sayResolver'), sub: t('subResolver'), visual } : { say: t('sayAuthoritative'), sub: t('subAuthoritative', { name: t('siteName'), ns: t('nsName') }), visual }) };
+  }
+};
+
+// ---------- Screen 7 · diagram: the complete search ----------
+// Model: step 2+j = question to server j. Out 0.2–1.0 s; arrival (answer ready) at 1.0 s; back 1.3–2.1 s.
+const TRIP = { go: [.2, 1.0], back: [1.3, 2.1], note: 1.05 };
+const search = {
+  id: 'search', kind: 'diagram', kicker: { en: 'The mechanism', 'pt-BR': 'O mecanismo' }, title: { en: 'The search, question by question', 'pt-BR': 'A busca, pergunta por pergunta' }, sources: ['rfc1034', 'rootservers', 'registrobr'],
+  text: {
+    replyRoot: { en: 'refers to .br', 'pt-BR': 'indica o .br' }, replyBr: { en: 'refers to ns1', 'pt-BR': 'indica o ns1' },
+    start: { en: 'Picture a resolver that was just switched on, with nothing stored. It starts at the top of the tree.', 'pt-BR': 'Imagine um resolvedor recém-ligado, sem nada guardado. Ele começa pelo topo da árvore.' },
+    ask: { en: 'The browser asks the resolver: what is the number of {name}?', 'pt-BR': 'O navegador pergunta ao resolvedor: qual é o número de {name}?' },
+    toRoot: { en: 'The resolver takes the question to the root.', 'pt-BR': 'O resolvedor leva a pergunta à raiz.' },
+    fromRoot: { en: 'The root does not know the number, but it points the way: ask the .br servers.', 'pt-BR': 'A raiz não sabe o número, mas indica: pergunte aos servidores do .br.' },
+    toBr: { en: 'Now it asks the .br servers.', 'pt-BR': 'Agora ele pergunta aos servidores do .br.' },
+    fromBr: { en: 'The .br servers do not know either, but they say who does: the site’s authoritative server.', 'pt-BR': 'O .br também não sabe, mas indica quem sabe: o autoritativo do site.' },
+    toNs: { en: 'Finally, it asks {ns}.', 'pt-BR': 'Por fim, ele pergunta a {ns}.' },
+    fromNs: { en: 'The authoritative server answers with the official number: {ip}.', 'pt-BR': 'O autoritativo responde com o número oficial: {ip}.' },
+    returning: { en: 'The resolver carries the answer back to the browser.', 'pt-BR': 'O resolvedor leva a resposta de volta ao navegador.' },
+    delivered: { en: 'The resolver hands over the number. It took 3 questions; now the browser can call the site.', 'pt-BR': 'O resolvedor devolve o número. Foram 3 perguntas; agora o navegador pode chamar o site.' }
+  },
+  steps: [{ id: 'start', duration: .9 }, { id: 'question', duration: 1.3 }, { id: 'root', duration: 2.3 }, { id: 'br', duration: 2.3 }, { id: 'authoritative', duration: 2.3 }, { id: 'deliver', duration: 1.8 }],
+  model(state, time) {
+    const asked = [0, 1, 2].map(j => state.step > 2 + j || (state.step === 2 + j && time >= TRIP.go[1]));
+    return { asked, count: asked.filter(Boolean).length, delivered: state.step === 5 && time >= 1.1 };
+  },
+  render({ state, time, t, n }) {
+    const m = this.model(state, time), s = state.step, reply = [t('replyRoot'), t('replyBr'), CASE.ip];
+    const build = L => {
+      const e = k => M.enter(localT(state, time, 0), .05 + k * .1, .5);
+      const pYou = ends(L, L.you, L.res), pSrv = L.srv.map(b => ends(L, L.res, b));
+      let out = `<g opacity="${e(1).opacity.toFixed(3)}">${line(pYou, s === 1 || s === 5)}</g>` + pSrv.map((p, j) => `<g opacity="${e(2 + j).opacity.toFixed(3)}">${line(p, s === 2 + j)}</g>`).join('');
+      out += `<g ${K.rise(e(0))}>${box(L.you, { title: t('you'), sub: t('browser'), on: s === 5 && m.delivered, qa: 'you', L })}</g>`;
+      out += `<g ${K.rise(e(1))}>${box(L.res, { title: t('resolver'), on: s === 1 && time >= 1.0 || (s >= 2 && s <= 4), qa: 'resolver', L })}</g>`;
+      out += L.srv.map((b, j) => `<g ${K.rise(e(2 + j))}>${box(b, { ...server(j, L, t), on: s === 2 + j && time >= TRIP.go[1] - .05 && time < TRIP.back[1] })}</g>`).join('');
+      // Notes that stay: what each server answered.
+      out += L.srv.map((b, j) => { if (!m.asked[j]) return ''; const p = below(b, L); return note(p.x, p.y, reply[j], localT(state, time, 2 + j), TRIP.note, { size: L.noteSize, cls: j === 2 ? 'noteW mono' : 'note', qa: `answer-${j}` }); }).join('');
+      // Counter of the questions the resolver asked.
+      if (s >= 2) {
+        const c = L.flow === 'h' ? { x: L.res.x, y: L.res.y + L.res.h / 2 + 34, a: 'middle' } : { x: L.res.x + L.res.w / 2 + 18, y: L.res.y, a: 'start' };
+        out += `<text class="lab" x="${c.x}" y="${c.y}" font-size="${L.noteSize - 2}" text-anchor="${c.a}" data-qa-text="counter" data-value="${m.count}">${counted(t, n, m.count)}</text>`;
+      }
+      if (s === 5) { const p = L.flow === 'h' ? { x: L.you.x, y: L.you.y + L.you.h / 2 + 34, a: 'middle' } : { x: L.you.x + L.you.w / 2 + 18, y: L.you.y, a: 'start' }; out += note(p.x, p.y, CASE.ip, time, 1.1, { size: L.noteSize, cls: 'noteW mono', anchor: p.a, qa: 'delivered' }); }
+      // The message in transit.
+      if (s === 1) out += token(pYou, M.segment(time, .2, 1.0));
+      if (s >= 2 && s <= 4) { const p = pSrv[s - 2]; out += token(p, M.segment(time, ...TRIP.go)) + token(p, M.segment(time, ...TRIP.back), true) + ring(L.srv[s - 2], time, TRIP.go[1]); }
+      if (s === 5) out += token(pYou, M.segment(time, .2, 1.1), true);
+      return out;
+    };
+    const arrived = time >= TRIP.go[1];
+    const caption = ['start', 'ask', arrived ? 'fromRoot' : 'toRoot', arrived ? 'fromBr' : 'toBr', arrived ? 'fromNs' : 'toNs', m.delivered ? 'delivered' : 'returning'][s];
+    return { html: dual(build, SEARCH_WIDE, SEARCH_TALL), caption: t(caption, { name: t('siteName'), ns: t('nsName'), ip: CASE.ip }) };
+  }
+};
+
+// ---------- Screen 8 · mock: dig +trace ----------
+const trace = {
+  id: 'trace', kind: 'mock', kicker: IN_PRACTICE, title: { en: 'The same path, seen in a terminal', 'pt-BR': 'O mesmo caminho, visto num terminal' }, sources: ['dig', 'rootservers', 'registrobr'],
+  text: {
+    type: { en: 'With +trace, dig repeats the search from the top. First, it lists the root servers.', 'pt-BR': 'Com +trace, o dig refaz a busca desde o topo. Primeiro, ele lista os servidores raiz.' },
+    root: { en: 'The root referred it to the .br servers. The last line says who answered.', 'pt-BR': 'A raiz indicou os servidores do .br. A última linha diz quem respondeu.' },
+    br: { en: 'The .br servers referred it to {ns}, the site’s authoritative server.', 'pt-BR': 'O .br indicou {ns}, o autoritativo do site.' },
+    answer: { en: 'And the authoritative server answered with the number. It is the same chain as in the drawing.', 'pt-BR': 'E o autoritativo respondeu com o número. É a mesma cadeia do desenho.' }
+  },
+  steps: [{ id: 'type', duration: 1.9 }, { id: 'root', duration: 1.2 }, { id: 'br', duration: 1.0 }, { id: 'answer', duration: 1.0 }],
+  render({ state, time, t }) {
+    const script = [
+      [{ type: true, text: `dig +trace ${CASE.name}`, at: .2, cps: 24 }, { text: '.  518400  IN  NS  a.root-servers.net.', at: 1.35 }, { text: '.  518400  IN  NS  m.root-servers.net.', at: 1.5 }],
+      [{ text: '', at: 0 }, { text: 'br.  172800  IN  NS  a.dns.br.', at: .15 }, { text: 'br.  172800  IN  NS  b.dns.br.', at: .3 }, { text: ';; Received 404 bytes from 170.247.170.2#53(b.root-servers.net) in 23 ms', at: .5, cls: 'p', hl: .8 }],
+      [{ text: '', at: 0 }, { text: `${CASE.name}.  3600  IN  NS  ${CASE.ns}.`, at: .15 }, { text: ';; Received 98 bytes from 200.219.148.10#53(a.dns.br) in 11 ms', at: .35, cls: 'p', hl: .6 }],
+      [{ text: '', at: 0 }, { text: `${CASE.name}.  300  IN  A  ${CASE.ip}`, at: .15, cls: 's', hl: .45 }, { text: `;; Received 59 bytes from 203.0.113.53#53(${CASE.ns}) in 9 ms`, at: .35, cls: 'p' }]
+    ];
+    // One focus at a time: only the current step's lines stay highlighted.
+    script.forEach((lines, k) => lines.forEach(l => { if (k !== state.step) delete l.hl; }));
+    return { html: K.terminal(state, time, script, { title: 'Terminal' }), caption: t(['type', 'root', 'br', 'answer'][state.step], { ns: t('nsName') }) };
+  }
+};
+
+// ---------- Screen 9 · practice: what the root answers ----------
+const predict = K.quiz({
+  id: 'predict', kicker: PRACTICE, title: { en: 'Predict the root’s answer', 'pt-BR': 'Preveja a resposta da raiz' }, sources: ['rfc1034'],
+  question: { en: 'The resolver asks the root for the number of loja.com.br. What does the root answer?', 'pt-BR': 'O resolvedor pergunta à raiz pelo número de loja.com.br. O que a raiz responde?' },
+  hint: { en: 'Remember what each level of the tree knows.', 'pt-BR': 'Lembre o que cada nível da árvore sabe.' },
+  correct: 'refers', options: [
+    { value: 'refers', label: { en: 'Ask the .br servers', 'pt-BR': 'Pergunte aos servidores do .br' } },
+    { value: 'number', label: { en: 'The number of loja.com.br', 'pt-BR': 'O número de loja.com.br' } },
+    { value: 'missing', label: { en: 'That name does not exist', 'pt-BR': 'Esse nome não existe' } }],
+  feedback: {
+    refers: { en: 'Yes. The root only knows who looks after each ending, such as .br. It refers the resolver to those servers, and the resolver keeps going down the tree.', 'pt-BR': 'Isso. A raiz só sabe quem cuida de cada final, como o .br. Ela indica esses servidores, e o resolvedor segue descendo a árvore.' },
+    number: { en: 'The root does not keep the numbers of sites: that would be a gigantic list. It only knows who looks after .br, and refers to those servers.', 'pt-BR': 'A raiz não guarda números de sites: seria uma lista gigante. Ela só sabe quem cuida do .br, e indica esses servidores.' },
+    missing: { en: 'The root does not know whether loja.com.br exists: that is up to the levels below. It only refers to the .br servers.', 'pt-BR': 'A raiz não sabe se loja.com.br existe: isso é com os níveis de baixo. Ela só indica os servidores do .br.' }
+  }
+});
+
+// ---------- Screen 10 · interactive diagram: cache and TTL ----------
+const CACHE_WIDE = { ...SEARCH_WIDE, card: { x: 255, y: 6, w: 420, h: 204 }, cardFs: 22 };
+const CACHE_TALL = { ...SEARCH_TALL, h: 690, you: { x: 138, y: 50, w: 220, h: 90 }, res: { x: 138, y: 290, w: 236, h: 96 }, card: { x: 268, y: 110, w: 332, h: 214 }, cardFs: 25,
+  srv: SEARCH_TALL.srv.map(b => ({ ...b, y: 590 })), youNote: 'right' };
+const CTRIP = { ask: [.2, .9], hit: [1.1, 1.8], aut: [1.0, 1.5], autBack: [1.6, 2.0], miss: [2.05, 2.5] };
+const cache = {
+  id: 'cache', kind: 'diagram', kicker: { same: 'Cache' }, title: { en: 'The second time, the answer is already stored', 'pt-BR': 'Da segunda vez, a resposta já está guardada' }, sources: ['rfc1034'],
+  text: {
+    neighbor: { en: 'Neighbor', 'pt-BR': 'Vizinha' }, sameResolver: { en: 'same resolver', 'pt-BR': 'mesmo resolvedor' }, memory: { en: 'resolver’s memory', 'pt-BR': 'memória do resolvedor' },
+    numberRow: { en: 'number → {ip}', 'pt-BR': 'número → {ip}' }, nsRow: { en: 'authoritative → ns1', 'pt-BR': 'autoritativo → ns1' },
+    renewed: { en: 'renewed: TTL 5 min', 'pt-BR': 'renovado: TTL 5 min' }, left: { en: 'TTL 5 min · {min} min left', 'pt-BR': 'TTL 5 min · resta {min} min' }, expired: { en: 'TTL 5 min · expired', 'pt-BR': 'TTL 5 min · venceu' },
+    nsLeft: { en: 'TTL 1 h · {min} min left', 'pt-BR': 'TTL 1 h · resta {min} min' },
+    stored: { en: 'The resolver keeps each answer for its TTL, a time chosen by the owner of the name. Change the minutes and continue.', 'pt-BR': 'O resolvedor guarda cada resposta pelo tempo do TTL, que o dono do nome escolhe. Mude os minutos e continue.' },
+    asks: { en: '{min} min later, your neighbor asks the same resolver for {name}.', 'pt-BR': '{min} min depois, sua vizinha pede {name} ao mesmo resolvedor.' },
+    miss: { en: 'At {min} min, the number has expired. But the resolver remembers the authoritative server: only 1 question.', 'pt-BR': 'Com {min} min, o número venceu. Mas ele lembra quem é o autoritativo: só 1 pergunta.' },
+    hit: { en: 'At {min} min, the number is still good: the resolver answers at once, with 0 questions.', 'pt-BR': 'Com {min} min, o número ainda vale: o resolvedor responde na hora, com 0 perguntas.' }
+  },
+  initialInputs: { min: 2 },
+  controls: [{ key: 'min', type: 'range', label: { en: 'Minutes after the 1st search', 'pt-BR': 'Minutos depois da 1ª busca' }, min: 0, max: 15, step: 1, unit: { same: ' min' } }],
+  auditCases: [{ id: 'zero', inputs: { min: 0 } }, { id: 'almost', inputs: { min: 4 } }, { id: 'expired', inputs: { min: 5 } }, { id: 'maximum', inputs: { min: 15 } }],
+  steps: [{ id: 'stored', duration: .9 }, { id: 'neighbor', duration: 3.1 }],
+  model(state, time) {
+    const min = state.inputs.min, expired = min >= CASE.ttlA, s = state.step;
+    const refreshed = s === 1 && expired && time >= CTRIP.aut[1];
+    const answered = s === 1 && time >= (expired ? CTRIP.miss[1] : CTRIP.hit[1]);
+    return { min, expired, refreshed, answered, count: refreshed ? 1 : 0, leftA: refreshed ? CASE.ttlA : Math.max(0, CASE.ttlA - min), leftNS: CASE.ttlNS - min };
+  },
+  render({ state, time, t, n }) {
+    const m = this.model(state, time), s = state.step, t1 = localT(state, time, 1);
+    const build = L => {
+      const e = k => M.enter(localT(state, time, 0), .05 + k * .1, .5), c = L.card, fs = L.cardFs;
+      const pYou = ends(L, L.you, L.res), pAut = ends(L, L.res, L.srv[2]);
+      let out = `<g opacity="${e(1).opacity.toFixed(3)}">${line(pYou, s === 1)}</g>` + L.srv.map((b, j) => `<g opacity="${e(2 + j).opacity.toFixed(3)}">${line(ends(L, L.res, b), s === 1 && j === 2 && m.expired && t1 >= CTRIP.aut[0] && t1 < CTRIP.autBack[1])}</g>`).join('');
+      out += `<g ${K.rise(e(0))}>${box(L.you, { title: t('neighbor'), sub: t('sameResolver'), on: m.answered, qa: 'neighbor', L })}</g>`;
+      out += `<g ${K.rise(e(1))}>${box(L.res, { title: t('resolver'), on: s === 1 && t1 >= CTRIP.ask[1] && !m.answered, qa: 'resolver', L })}</g>`;
+      out += L.srv.map((b, j) => `<g opacity="${(j === 2 && m.refreshed ? 1 : .6) * e(2 + j).opacity}">${box(b, { ...server(j, L, t), on: j === 2 && s === 1 && m.expired && t1 >= CTRIP.aut[1] - .05 && t1 < CTRIP.autBack[1] })}</g>`).join('');
+      // "Resolver's memory" card: two stored answers, each with its own TTL.
+      const ce = e(2), rowA = c.y + 64, rowN = c.y + 146, bar = (y, left, total) => `<rect x="${c.x + 20}" y="${y + 18}" width="${c.w - 40}" height="8" rx="4" fill="var(--line)"/><rect x="${c.x + 20}" y="${y + 18}" width="${((c.w - 40) * left / total).toFixed(1)}" height="8" rx="4" fill="${left > 0 ? 'var(--accent)' : 'var(--faint)'}"/>`;
+      const aLabel = m.refreshed ? t('renewed') : m.leftA > 0 ? t('left', { min: n(m.leftA) }) : t('expired');
+      out += `<g ${K.rise(ce)}><rect x="${c.x}" y="${c.y}" width="${c.w}" height="${c.h}" rx="16" fill="var(--bg)" stroke="var(--line)" stroke-width="2"/>
+        <text class="lab" x="${c.x + 20}" y="${c.y + 24}" font-size="${fs - 2}" data-qa-text="memory">${t('memory')}</text>
+        <text x="${c.x + 20}" y="${rowA}" font-size="${fs}" font-weight="650" fill="${m.leftA > 0 ? 'var(--ink)' : 'var(--muted)'}" dominant-baseline="central" ${m.leftA > 0 ? '' : 'text-decoration="line-through"'} data-qa-text="row-a">${t('numberRow', { ip: CASE.ip })}</text>
+        ${bar(rowA, m.leftA, CASE.ttlA)}<text class="lab" x="${c.x + c.w - 20}" y="${rowA + 40}" font-size="${fs - 2}" text-anchor="end" data-qa-text="ttl-a">${aLabel}</text>
+        <text x="${c.x + 20}" y="${rowN}" font-size="${fs}" font-weight="650" fill="var(--ink)" dominant-baseline="central" data-qa-text="row-ns">${t('nsRow')}</text>
+        <text class="lab" x="${c.x + c.w - 20}" y="${rowN + 32}" font-size="${fs - 2}" text-anchor="end" data-qa-text="ttl-ns">${t('nsLeft', { min: n(m.leftNS) })}</text></g>`;
+      if (s === 1) {
+        const cpos = L.flow === 'h' ? { x: L.res.x, y: L.res.y + L.res.h / 2 + 34, a: 'middle' } : { x: L.card.x, y: L.card.y + L.card.h + 30, a: 'start' };
+        if (t1 >= CTRIP.ask[1]) out += `<text class="lab" x="${cpos.x}" y="${cpos.y}" font-size="${L.noteSize - 2}" text-anchor="${cpos.a}" data-qa-text="counter" data-value="${m.count}">${counted(t, n, m.count)}</text>`;
+        out += token(pYou, M.segment(t1, ...CTRIP.ask));
+        if (!m.expired) out += token(pYou, M.segment(t1, ...CTRIP.hit), true);
+        else out += token(pAut, M.segment(t1, ...CTRIP.aut)) + ring(L.srv[2], t1, CTRIP.aut[1]) + token(pAut, M.segment(t1, ...CTRIP.autBack), true) + token(pYou, M.segment(t1, ...CTRIP.miss), true);
+        if (m.answered) { const p = L.youNote === 'right' ? { x: L.you.x + L.you.w / 2 + 14, y: L.you.y, a: 'start' } : { x: L.you.x, y: L.you.y + L.you.h / 2 + 34, a: 'middle' }; out += note(p.x, p.y, CASE.ip, t1, m.expired ? CTRIP.miss[1] : CTRIP.hit[1], { size: L.noteSize, cls: 'noteW mono', anchor: p.a, qa: 'delivered' }); }
+      }
+      return out;
+    };
+    return { html: dual(build, CACHE_WIDE, CACHE_TALL), caption: t(s === 0 ? 'stored' : !m.answered ? 'asks' : m.expired ? 'miss' : 'hit', { min: n(m.min), name: t('siteName') }) };
+  }
+};
+
+// ---------- Screen 11 · practice: TTL ----------
+const ttl = K.quiz({
+  id: 'ttl', kicker: PRACTICE, title: { en: 'How many questions this time?', 'pt-BR': 'Quantas perguntas desta vez?' }, sources: ['rfc1034'],
+  question: { en: 'The number of padaria.com.br has a TTL of 300 s. Your neighbor opens the site 3 minutes after you, on the same resolver. How many questions does it ask?', 'pt-BR': 'O número de padaria.com.br tem TTL de 300 s. Sua vizinha abre o site 3 minutos depois de você, no mesmo resolvedor. Quantas perguntas ele faz?' },
+  hint: { en: '300 seconds are 5 minutes.', 'pt-BR': '300 segundos são 5 minutos.' },
+  correct: '0', options: [{ value: '0', label: { en: 'None', 'pt-BR': 'Nenhuma' } }, { value: '1', label: { en: '1 question', 'pt-BR': '1 pergunta' } }, { value: '3', label: { en: '3 questions', 'pt-BR': '3 perguntas' } }],
+  feedback: {
+    '0': { en: 'Yes. 300 s are 5 minutes; at 3 minutes the stored answer is still good. The resolver answers at once, without asking anyone.', 'pt-BR': 'Isso. 300 s são 5 minutos; aos 3 minutos a resposta guardada ainda vale. O resolvedor responde na hora, sem perguntar a ninguém.' },
+    '1': { en: 'One question to the authoritative server would only be needed after 5 minutes, when the number expires. At 3 minutes it is still good: no questions.', 'pt-BR': 'Uma pergunta ao autoritativo só seria preciso depois de 5 minutos, quando o número vence. Aos 3 minutos ele ainda vale: nenhuma pergunta.' },
+    '3': { en: 'Three questions is the search with nothing stored. Here the answer is 3 minutes old and good for 5: the resolver answers directly, without asking.', 'pt-BR': 'Três perguntas é a busca sem nada guardado. Aqui a resposta tem 3 minutos e vale 5: o resolvedor responde direto, sem perguntar.' }
+  }
+});
+
+// ---------- Screen 12 · transfer practice: a DNS error ----------
+const error = K.quiz({
+  id: 'error', kicker: PRACTICE, title: { en: 'Where did the search stop?', 'pt-BR': 'Onde a busca parou?' }, sources: ['chromium', 'rfc1035', 'dig'],
+  question: { en: 'You typed padaira.com.br by mistake and saw this code. What happened?', 'pt-BR': 'Você digitou padaira.com.br por engano e viu este código. O que aconteceu?' },
+  hint: { en: 'NXDOMAIN means “nonexistent domain”.', 'pt-BR': 'NXDOMAIN quer dizer “nome inexistente”.' },
+  text: { pageFailed: { en: 'This page did not open', 'pt-BR': 'Esta página não abriu' } },
+  // The rebuilt error page is the evidence to diagnose; it does not move.
+  visual: { seconds: 0, draw: ({ t }) => `<div class="err" data-qa-mock data-qa-text="error-page"><div class="err-bar"><span translate="no">padaira.com.br</span><em data-ui="simulation"></em></div><div class="err-body"><b>${t('pageFailed')}</b><code translate="no">DNS_PROBE_FINISHED_NXDOMAIN</code></div></div>` },
+  correct: 'br', options: [
+    { value: 'br', label: { en: '.br said the name does not exist', 'pt-BR': 'O .br disse que o nome não existe' } },
+    { value: 'site', label: { en: 'The bakery’s site is down', 'pt-BR': 'O site da padaria caiu' } },
+    { value: 'net', label: { en: 'Your internet is down', 'pt-BR': 'Sua internet caiu' } }],
+  feedback: {
+    br: { en: 'Yes. The search reached .br, which has nobody looking after padaira.com.br, and it answered NXDOMAIN. No site was ever called.', 'pt-BR': 'Isso. A busca chegou ao .br, que não tem ninguém cuidando de padaira.com.br, e respondeu NXDOMAIN. Nenhum site chegou a ser chamado.' },
+    site: { en: 'With the site down, DNS would still give the number, and the error would be another one. NXDOMAIN means the name does not even exist: the answer came from .br.', 'pt-BR': 'Com o site fora do ar, o DNS ainda daria o número, e o erro seria outro. NXDOMAIN quer dizer que o nome nem existe: quem respondeu foi o .br.' },
+    net: { en: 'Without internet, no server would answer. Here there was a clear answer, NXDOMAIN: .br said that padaira.com.br does not exist.', 'pt-BR': 'Sem internet, nenhum servidor responderia. Aqui houve uma resposta clara, NXDOMAIN: o .br disse que padaira.com.br não existe.' }
+  }
+});
+
+// ---------- Screen 13 · summary ----------
+const summary = {
+  id: 'summary', kind: 'summary', kicker: { en: 'Summary', 'pt-BR': 'Resumo' }, title: { en: 'Three ideas to keep', 'pt-BR': 'Três ideias para levar' },
+  text: {
+    swap: { en: 'DNS turns a name into the server’s number.', 'pt-BR': 'O DNS troca um nome pelo número do servidor.' }, swapSub: { en: 'That number is the IP address.', 'pt-BR': 'Esse número é o endereço IP.' },
+    down: { en: 'The resolver goes down the tree: root, .br, authoritative.', 'pt-BR': 'O resolvedor desce a árvore: raiz, .br, autoritativo.' }, downSub: { en: 'Each level refers to the next.', 'pt-BR': 'Cada nível indica o próximo.' },
+    kept: { en: 'Answers are stored for as long as their TTL.', 'pt-BR': 'Respostas ficam guardadas pelo tempo do TTL.' }, keptSub: { en: 'That is why the second visit is fast.', 'pt-BR': 'Por isso a segunda visita é rápida.' },
+    close: { en: 'The next time a site opens, you know what happened before.', 'pt-BR': 'Na próxima vez que um site abrir, você sabe o que aconteceu antes.' }
+  },
+  steps: [{ id: 'cards', duration: 1.3 }],
+  render({ time, t }) {
+    return { html: K.cards([{ icon: '⇄', text: t('swap'), sub: t('swapSub') }, { icon: '↓', text: t('down'), sub: t('downSub') }, { icon: '◷', text: t('kept'), sub: t('keptSub') }], time), caption: t('close') };
+  }
+};
+
+const SOURCES = [
+  { id: 'rfc1034', title: { same: 'RFC 1034 — Domain Names: Concepts and Facilities' }, url: 'https://www.rfc-editor.org/rfc/rfc1034', note: { en: 'Tree of names, resolvers, referrals and TTL (§2.3, §2.4, §3.1, §3.6). Consulted on 2026-10-20.', 'pt-BR': 'Árvore de nomes, resolvedores, indicações e TTL (§2.3, §2.4, §3.1, §3.6). Consultada em 20/10/2026.' } },
+  { id: 'rfc1035', title: { same: 'RFC 1035 — Domain Names: Implementation and Specification' }, url: 'https://www.rfc-editor.org/rfc/rfc1035', note: { en: 'A record (IPv4 address) and the “name does not exist” response code (NXDOMAIN).', 'pt-BR': 'Registro A (endereço IPv4) e código de resposta “nome inexistente” (NXDOMAIN).' } },
+  { id: 'rootservers', title: { same: 'root-servers.org' }, url: 'https://root-servers.org/', note: { en: '13 root server identities (a to m), operated by 12 organizations.', 'pt-BR': '13 identidades de servidores raiz (a até m), operadas por 12 organizações.' } },
+  { id: 'registrobr', title: { same: 'Registro.br' }, url: 'https://registro.br/', note: { en: 'The servers a–f.dns.br answer for .br and for com.br (checked with dig on 2026-10-20).', 'pt-BR': 'Os servidores a–f.dns.br respondem pelo .br e pelo com.br (conferido com dig em 20/10/2026).' } },
+  { id: 'rfc5737', title: { en: 'RFC 5737 — IPv4 Address Blocks Reserved for Documentation', 'pt-BR': 'RFC 5737 — Endereços IPv4 reservados para documentação' }, url: 'https://www.rfc-editor.org/rfc/rfc5737', note: { en: '203.0.113.0/24 is reserved for examples: the number in this lesson is illustrative.', 'pt-BR': '203.0.113.0/24 é reservado para exemplos: o número da aula é ilustrativo.' } },
+  { id: 'dig', title: { en: 'dig (BIND 9) — manual', 'pt-BR': 'dig (BIND 9) — manual' }, url: 'https://bind9.readthedocs.io/en/latest/manpages.html#dig-dns-lookup-utility', note: { en: 'Line format from a real run of DiG 9.10.6. padaria.com.br and ns1.padaria.com.br are fictitious; output shortened.', 'pt-BR': 'Formato das linhas executado com DiG 9.10.6. padaria.com.br e ns1.padaria.com.br são fictícios; saída reduzida.' } },
+  { id: 'chromium', title: { same: 'Chromium — localized_error.cc' }, url: 'https://source.chromium.org/chromium/chromium/src/+/main:components/error_page/common/localized_error.cc', note: { en: 'The code DNS_PROBE_FINISHED_NXDOMAIN exists in Chromium. The text of the error page is a reconstruction.', 'pt-BR': 'O código DNS_PROBE_FINISHED_NXDOMAIN existe no Chromium. O texto da tela de erro é uma reconstrução.' } }
+];
+window.lesson = LessonPlayer.create({ root: '#lesson', langs: ['en', 'pt-BR'], title: { en: 'How DNS works', 'pt-BR': 'Como funciona o DNS' }, text: TEXT, sources: SOURCES,
+  slides: [opening, dig, ip, dns, tree, roles, search, trace, predict, cache, ttl, error, summary] });
+</script></body></html>

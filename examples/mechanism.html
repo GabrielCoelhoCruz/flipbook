@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Example · Transfer</title>
+<link rel="stylesheet" href="../templates/player.css"><link rel="stylesheet" href="../templates/hand.css">
+<style>
+/* Accounts as containers; accent colour = money, amber = moving. Tokens only: light and dark both come from them. */
+svg .name{font-size:28px;font-weight:650;fill:var(--ink);text-anchor:middle}
+svg .val{font-size:44px;font-weight:760;fill:var(--ink);text-anchor:middle;font-variant-numeric:tabular-nums}
+svg .lab{font-size:24px;font-weight:600;fill:var(--muted);text-anchor:middle}
+</style></head><body><div id="lesson"></div>
+<script src="../templates/motion.js"></script><script src="../templates/kit.js"></script><script src="../templates/player.js"></script><script>
+/* Example in three languages. Each screen's texts sit beside its drawing, in `text`; render reads them with t('key')
+   and formats numbers with n(). The first language in `langs` is the source. */
+// Hand-drawn look: LessonKit.hand and hand.css. For clean lines, use LessonKit and drop hand.css; nothing else changes.
+const M = LessonMotion, K = LessonKit.hand, START = 20, SENT = 8, ASK = { start: 50, sent: 15 };
+const money = (n, v) => `R$\u00a0${n(v, { maximumFractionDigits: 2 })}`; // a space that does not break the line
+
+// An account as a container of money, on a scale from 0 to `full`. Used by the mechanism and by the question.
+const tank = ({ t, n }, x, id, value, full) => `${K.rect({ x, y: 60, w: 220, h: 300, fill: 'var(--bg)', stroke: 'var(--muted)', width: 2.5, seed: x })}${K.rect({ x: x + 8, y: 352 - 284 * value / full, w: 204, h: 284 * value / full, rx: 14, fill: 'var(--accent-soft)', stroke: 'var(--accent)', width: 3, shade: 1, seed: x })}
+  <text class="name" x="${x + 110}" y="410" data-qa-text="label-${id}">${t('account', { id })}</text><text class="val" x="${x + 110}" y="468" data-qa-text="value-${id}" data-value="${value}">${money(n, value)}</text>`;
+
+// Screen 1 · opening: the question, with a minimal drawing.
+const opening = {
+  id: 'opening', kind: 'opening',
+  kicker: { en: 'Conservation', 'pt-BR': 'Conservação', es: 'Conservación' },
+  title: { en: 'Does a transfer make any money disappear?', 'pt-BR': 'Numa transferência, o dinheiro some de algum lugar?', es: '¿Desaparece dinero en una transferencia?' },
+  steps: [{ id: 'accounts', duration: 1.4, label: { en: 'Account A sends money to account B. What happens to the total?', 'pt-BR': 'A conta A manda dinheiro para a conta B. O que acontece com o total?', es: 'La cuenta A envía dinero a la cuenta B. ¿Qué pasa con el total?' } }],
+  render({ time, t }) {
+    const a = M.enter(time, .1), b = M.enter(time, .3), arrow = M.segment(time, .7, 1.2, M.easeInOutCubic);
+    const A = t('account', { id: 'A' }), B = t('account', { id: 'B' });
+    const disc = (cx, cy, r, seed) => K.circle({ cx, cy, r, fill: 'var(--accent-soft)', stroke: 'var(--accent)', width: 3, seed });
+    const send = (from, to) => K.line({ from, to, p: arrow, stroke: 'var(--warm)', width: 7 });
+    // viewBox as large as the content: no empty margins.
+    const body = `<g ${K.rise(a)}>${disc(120, 120, 110, 1)}<text class="name" x="120" y="130" data-qa-text="a">${A}</text></g>
+      <g ${K.rise(b)}>${disc(500, 120, 110, 2)}<text class="name" x="500" y="130" data-qa-text="b">${B}</text></g>
+      ${send({ x: 250, y: 120 }, { x: 370, y: 120 })}`;
+    // On a phone, the same drawing laid out diagonally (narrow), computed from the same state; ratio close to 1:1.
+    const tall = `<g ${K.rise(a)}>${disc(100, 100, 95, 1)}<text class="name" x="100" y="110" data-qa-text="a">${A}</text></g>
+      <g ${K.rise(b)}>${disc(280, 300, 95, 2)}<text class="name" x="280" y="310" data-qa-text="b">${B}</text></g>
+      ${send({ x: 170, y: 175 }, { x: 210, y: 220 })}`;
+    return K.diagram(body, { w: 620, h: 240, narrow: { body: tall, w: 380, h: 400 } });
+  }
+};
+// Screen 2 · mock: the same situation as the learner sees it in a real app (labelled as a simulation).
+const app = {
+  id: 'app', kind: 'mock',
+  kicker: { en: 'In practice', 'pt-BR': 'Na prática', es: 'En la práctica' },
+  title: { en: 'First, how it looks in the app', 'pt-BR': 'Primeiro, como você vê no app', es: 'Primero, cómo se ve en la aplicación' },
+  text: {
+    bank: { en: 'Bank', 'pt-BR': 'Banco', es: 'Banco' },
+    balance: { en: 'Account A · available balance', 'pt-BR': 'Conta A · saldo disponível', es: 'Cuenta A · saldo disponible' },
+    to: { en: 'To', 'pt-BR': 'Para', es: 'Para' },
+    transfer: { en: 'Transfer to B', 'pt-BR': 'Transferir para B', es: 'Transferir a B' },
+    confirm: { en: 'Confirm', 'pt-BR': 'Confirmar', es: 'Confirmar' },
+    done: { en: 'Transfer sent', 'pt-BR': 'Transferência enviada', es: 'Transferencia enviada' },
+    before: { en: 'Account A has {start} and is about to send {sent} to B.', 'pt-BR': 'A conta A tem {start} e vai enviar {sent} para B.', es: 'La cuenta A tiene {start} y va a enviar {sent} a B.' },
+    sending: { en: 'A confirms sending {sent}.', 'pt-BR': 'A confirma o envio de {sent}.', es: 'A confirma el envío de {sent}.' },
+    after: { en: 'A’s balance fell to {left}. But where did the {sent} go?', 'pt-BR': 'O saldo de A caiu para {left}. Mas para onde foram os {sent}?', es: 'El saldo de A bajó a {left}. Pero ¿adónde fueron los {sent}?' }
+  },
+  steps: [{ id: 'before', duration: .6 }, { id: 'send', duration: 1.2 }],
+  render({ state, time, t, n }) {
+    const sent = state.step === 1 && time >= .6, e = M.enter(state.step === 1 ? time : 0, .6, .45);
+    const values = { start: money(n, START), sent: money(n, SENT), left: money(n, START - SENT) };
+    const body = `<div class="app-hero"><span>${t('balance')}</span><b data-qa-text="balance">${sent ? values.left : values.start}</b></div><div class="app-row"><span>${t('to')}</span><b>${t('account', { id: 'B' })}</b></div>
+      <div class="app-row on"><span>${t('transfer')}</span><b>${values.sent}</b></div>
+      ${sent ? `<div class="app-toast" style="${e.style}" data-qa-text="toast">${t('done')}</div>` : `<div class="app-btn">${t('confirm')}</div>`}`;
+    return { html: K.app({ title: t('bank'), body }), caption: t(state.step === 0 ? 'before' : sent ? 'after' : 'sending', values) };
+  }
+};
+// Screen 3 · diagram: the mechanism, which the learner can change.
+const transfer = {
+  id: 'transfer', kind: 'diagram',
+  kicker: { en: 'The mechanism', 'pt-BR': 'O mecanismo', es: 'El mecanismo' },
+  title: { en: 'Where does the money go?', 'pt-BR': 'Para onde vai o dinheiro?', es: '¿Adónde va el dinero?' },
+  text: {
+    fee: { en: 'fee', 'pt-BR': 'tarifa', es: 'comisión' },
+    start: { en: 'A has {total} and B is empty. Choose an amount and continue.', 'pt-BR': 'A tem {total}, B está vazia. Escolha um valor e continue.', es: 'A tiene {total} y B está vacía. Elige un importe y continúa.' },
+    moving: { en: 'A loses exactly what B receives.', 'pt-BR': 'A perde exatamente o que B recebe.', es: 'A pierde exactamente lo que B recibe.' },
+    movingFee: { en: 'The money leaves A: part reaches B, the rest becomes a fee.', 'pt-BR': 'O valor sai de A: uma parte chega em B, a outra vira tarifa.', es: 'El dinero sale de A: una parte llega a B y la otra es la comisión.' },
+    nothing: { en: 'Nothing was sent: A still has {total}.', 'pt-BR': 'Nada foi enviado: A continua com {total}.', es: 'No se envió nada: A sigue con {total}.' },
+    kept: { en: 'A and B changed; the sum is still {total}.', 'pt-BR': 'A e B mudaram; a soma continua {total}.', es: 'A y B cambiaron; la suma sigue siendo {total}.' },
+    keptFee: { en: 'A + B went down: the bank kept the difference. Add the fee and the total is still {total}.', 'pt-BR': 'A + B diminuiu: a diferença ficou com o banco. Somando a tarifa, o total continua {total}.', es: 'A + B bajó: el banco se quedó con la diferencia. Sumando la comisión, el total sigue siendo {total}.' }
+  },
+  initialInputs: { amount: SENT, loss: '0' },
+  controls: [
+    { key: 'amount', type: 'range', label: { en: 'Amount', 'pt-BR': 'Valor', es: 'Importe' }, min: 0, max: START, step: 1, format: (v, { n }) => money(n, v) },
+    { key: 'loss', type: 'choice', label: { en: 'Fee', 'pt-BR': 'Tarifa', es: 'Comisión' }, options: [
+      { value: '0', label: { en: 'no fee', 'pt-BR': 'sem tarifa', es: 'sin comisión' } },
+      { value: '0.2', label: { en: '20% fee', 'pt-BR': '20% de tarifa', es: '20 % de comisión' } }] }],
+  auditCases: [{ id: 'zero', inputs: { amount: 0, loss: '0' } }, { id: 'limit', inputs: { amount: 20, loss: '0' } }, { id: 'loss', inputs: { amount: 10, loss: '0.2' } }],
+  steps: [{ id: 'initial', duration: 0 }, { id: 'move', duration: 1.8 }, { id: 'compare', duration: .65 }],
+  render({ state, time, t, n }) {
+    // Model first: volumes, numbers and caption read the same values.
+    const fraction = state.step === 0 ? 0 : state.step === 1 ? M.segment(time, .25, 1.45, M.linear) : 1;
+    const { amount } = state.inputs, moved = amount * fraction, outside = moved * Number(state.inputs.loss), a = START - moved, b = moved - outside;
+    const account = (x, id, value) => tank({ t, n }, x, id, value, START);
+    const total = state.step === 2 ? M.enter(time, .05, .5) : { opacity: 0, y: 0 };
+    // Accounts at the sides, what matters (sum and fee) in the middle: a single block, with no hole.
+    const body = account(20, 'A', a) + account(700, 'B', b) +
+      `<g ${K.rise(total)}><text class="lab" x="470" y="170" data-qa-text="inside-total" data-value="${a + b}">A + B</text><text class="val" x="470" y="222" data-qa-text="inside-value">${money(n, a + b)}</text></g>
+       <g ${K.op(outside > 0 ? 1 : 0)}><text class="lab" x="470" y="300" data-qa-text="outside-total" data-value="${outside}">${t('fee')}</text><text class="lab" x="470" y="334" data-qa-text="outside-value">${money(n, outside)}</text></g>`;
+    // On a phone: the accounts side by side get larger and the sum goes below them.
+    const tall = account(20, 'A', a) + account(380, 'B', b) +
+      `<g ${K.rise(total)}><text class="lab" x="310" y="540" data-qa-text="inside-total" data-value="${a + b}">A + B</text><text class="val" x="310" y="592" data-qa-text="inside-value">${money(n, a + b)}</text></g>
+       <g ${K.op(outside > 0 ? 1 : 0)}><text class="lab" x="310" y="650" data-qa-text="outside-total" data-value="${outside}">${t('fee')}: ${money(n, outside)}</text></g>`;
+    const fee = Number(state.inputs.loss) > 0 && amount > 0;
+    const caption = state.step === 0 ? 'start' : amount === 0 ? 'nothing' : moved < amount ? (fee ? 'movingFee' : 'moving') : fee ? 'keptFee' : 'kept';
+    return { html: K.diagram(body, { w: 940, h: 490, narrow: { body: tall, w: 620, h: 670 } }), caption: t(caption, { total: money(n, START) }) };
+  }
+};
+// Screen 4 · explain with a deeper block: one large sentence, one body block, one drawing; a single text region.
+const why = {
+  id: 'why', kind: 'explain',
+  kicker: { en: 'Why', 'pt-BR': 'Por quê', es: 'Por qué' },
+  title: { en: 'The total only changes if something leaves the system', 'pt-BR': 'O total só muda se algo sair do sistema', es: 'El total solo cambia si algo sale del sistema' },
+  text: {
+    system: { en: 'system', 'pt-BR': 'sistema', es: 'sistema' },
+    say: { en: 'Money does not vanish or appear: it <span class="sc-term">changes place</span>.', 'pt-BR': 'Dinheiro não some nem aparece: ele <span class="sc-term">muda de lugar</span>.', es: 'El dinero no desaparece ni aparece: <span class="sc-term">cambia de lugar</span>.' },
+    read: {
+      en: 'Think of the two accounts as a closed box. A transfer only moves value inside the box, so the sum is still {total}. It only drops when part of the value leaves, like the fee that goes to the bank. The same holds for stock, energy or votes: add up what is inside and what left.',
+      'pt-BR': 'Pense nas duas contas como uma caixa fechada. Uma transferência só move valor dentro da caixa, então a soma continua {total}. Ela só diminui quando parte do valor sai, como a tarifa que vai para o banco. O mesmo vale para estoque, energia ou votos: some o que está dentro e o que saiu.',
+      es: 'Piensa en las dos cuentas como una caja cerrada. Una transferencia solo mueve valor dentro de la caja, así que la suma sigue siendo {total}. Solo baja cuando una parte sale, como la comisión que va al banco. Lo mismo vale para existencias, energía o votos: suma lo que está dentro y lo que salió.'
+    }
+  },
+  steps: [{ id: 'idea', duration: .9 }],
+  render({ time, t, n }) {
+    const e = M.enter(time, .2, .6);
+    const visual = `<svg viewBox="0 0 300 220" role="img"><g ${K.rise(e)}>${K.rect({ x: 20, y: 40, w: 260, h: 140, stroke: 'var(--accent)', width: 2.5, dash: '8 8' })}
+      ${[95, 205].map((cx, i) => K.circle({ cx, cy: 110, r: 42, fill: 'var(--accent-soft)', stroke: 'var(--accent)', seed: i + 1 })).join('')}
+      <text class="name" x="95" y="120" data-qa-text="pa">A</text><text class="name" x="205" y="120" data-qa-text="pb">B</text>
+      <text class="lab" x="150" y="26" style="font-size:15px" data-qa-text="system">${t('system')}</text></g></svg>`;
+    return K.split({ say: t('say'), read: t('read', { total: money(n, START) }), visual });
+  }
+};
+// Screen 5 · practice: a new case with the same rule. The learner predicts on the drawing; after Check the money moves,
+// and only then comes the causal feedback for the answer.
+const prediction = K.quiz({
+  id: 'prediction',
+  kicker: { en: 'Your turn', 'pt-BR': 'Sua vez', es: 'Tu turno' },
+  title: { en: 'Predict before you check', 'pt-BR': 'Preveja antes de conferir', es: 'Predice antes de comprobar' },
+  question: { en: 'A has {start} and sends {sent} to B, with no fee. How much is left in A?', 'pt-BR': 'A tem {start} e envia {sent} para B, sem tarifa. Quanto resta em A?', es: 'A tiene {start} y envía {sent} a B, sin comisión. ¿Cuánto queda en A?' },
+  hint: { en: 'Think about what leaves A, not what arrives in B.', 'pt-BR': 'Pense no que sai de A, não no que chega em B.', es: 'Piensa en lo que sale de A, no en lo que llega a B.' },
+  values: ({ n }) => ({ start: money(n, ASK.start), sent: money(n, ASK.sent) }),
+  correct: '35', options: ['35', '15', '50'].map(value => ({ value, label: `R$\u00a0${value}` })),
+  feedback: {
+    35: { en: 'Correct: {sent} left out of {start}, so 50 − 15 = 35 remain. B received the same 15, and 35 + 15 = 50.', 'pt-BR': 'Correto: saíram {sent} de {start}, então restam 50 − 15 = 35. B recebeu os mesmos 15, e 35 + 15 = 50.', es: 'Correcto: salieron {sent} de {start}, así que quedan 50 − 15 = 35. B recibió los mismos 15, y 35 + 15 = 50.' },
+    15: { en: '{sent} is what arrived in B, not what stayed in A. A keeps 50 − 15 = 35.', 'pt-BR': '{sent} é o que chegou em B, não o que ficou em A. Em A sobram 50 − 15 = 35.', es: '{sent} es lo que llegó a B, no lo que quedó en A. En A quedan 50 − 15 = 35.' },
+    50: { en: '{start} was the balance before. 15 left, so 35 remain, and A plus B is still 50.', 'pt-BR': '{start} era o saldo antes. Saíram 15, então sobram 35, e a soma de A e B continua 50.', es: '{start} era el saldo anterior. Salieron 15, así que quedan 35, y la suma de A y B sigue siendo 50.' }
+  },
+  visual: { seconds: 1.4, draw({ time, t, n }) {
+    const moved = ASK.sent * M.segment(time, .15, 1.2, M.linear);
+    return K.diagram(tank({ t, n }, 20, 'A', ASK.start - moved, ASK.start) + tank({ t, n }, 380, 'B', moved, ASK.start), { w: 620, h: 440, view: '0 44 620 440' });
+  } }
+});
+// Screen 6 · summary.
+const summary = {
+  id: 'summary', kind: 'summary',
+  kicker: { en: 'Summary', 'pt-BR': 'Resumo', es: 'Resumen' },
+  title: { en: 'Two ideas to keep', 'pt-BR': 'Duas ideias para levar', es: 'Dos ideas para recordar' },
+  text: {
+    move: { en: 'What leaves one side enters the other.', 'pt-BR': 'O que sai de um lado entra no outro.', es: 'Lo que sale de un lado entra en el otro.' },
+    moveSub: { en: 'The sum does not change.', 'pt-BR': 'A soma não muda.', es: 'La suma no cambia.' },
+    out: { en: 'If something leaves the system, count it too.', 'pt-BR': 'Se algo sai do sistema, conte-o também.', es: 'Si algo sale del sistema, cuéntalo también.' },
+    outSub: { en: 'The fee explains the difference.', 'pt-BR': 'A tarifa explica a diferença.', es: 'La comisión explica la diferencia.' }
+  },
+  steps: [{ id: 'cards', duration: 1.1, label: { en: 'End of the example.', 'pt-BR': 'Fim do exemplo.', es: 'Fin del ejemplo.' } }],
+  render: ({ time, t }) => K.cards([{ icon: '⇄', text: t('move'), sub: t('moveSub') }, { icon: '◎', text: t('out'), sub: t('outSub') }], time)
+};
+window.lesson = LessonPlayer.create({
+  root: '#lesson', langs: ['en', 'pt-BR', 'es'],
+  title: { en: 'Example · Transfer', 'pt-BR': 'Exemplo · Transferência', es: 'Ejemplo · Transferencia' },
+  text: { account: { en: 'Account {id}', 'pt-BR': 'Conta {id}', es: 'Cuenta {id}' } }, // used on more than one screen
+  slides: [opening, app, transfer, why, prediction, summary]
+});
+</script></body></html>

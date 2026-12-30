@@ -1,0 +1,5 @@
+/* Lettering of the hand-drawn look (LessonKit.hand). Link it after player.css. Only drawings use it: the sentence of
+   the step, the questions and the mocks keep the player's font. */
+@font-face { font-family:'Excalifont'; src:url('fonts/excalifont-latin.woff2') format('woff2'); font-display:block }
+/* The font has one weight and no arrows: never fake a bold, and take what is missing from the player's font. */
+.lp .sc-hand text { font-family:'Excalifont',var(--font); font-synthesis:none; letter-spacing:.01em }

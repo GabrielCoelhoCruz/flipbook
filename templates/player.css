@@ -1,0 +1,248 @@
+/* Guided lesson shell. Keep the hierarchy: progress → title → scene → one narration line + one primary action.
+   A subject changes the base tones only, always as a light/dark pair:
+     :root { --accent:light-dark(#0f766e,#5fd4c8) }
+   -soft (tinted background) and -ink (readable text) follow from the base tone by themselves.
+   Base tones and --faint are for shapes. Text uses --ink, --muted or an -ink colour. */
+@font-face { font-family:'Inter'; src:url('fonts/inter-latin-wght-normal.woff2') format('woff2'); font-weight:100 900; font-display:block }
+:root {
+  color-scheme:light dark;
+  --font:'Inter',ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif;
+  --mono:ui-monospace,'SF Mono',Menlo,Consolas,monospace;
+  --bg:light-dark(#f6f5f1,#111317);
+  --surface:light-dark(#fff,#1a1d23);
+  --ink:light-dark(#14161b,#eceef2);
+  --muted:light-dark(#5f636c,#a2a8b3);
+  --faint:light-dark(#a3a6ad,#6c727d);
+  --line:light-dark(#e6e3dc,#363b45);
+  --accent:light-dark(#3b5bdb,#8da2ff);
+  --warm:light-dark(#f59f00,#f5a524);
+  --good:light-dark(#0c8a5f,#3ecf9a);
+  --bad:light-dark(#d9480f,#ff8a5c);
+  --on-accent:light-dark(#fff,#10131a);
+  --accent-soft:color-mix(in srgb,var(--accent) 14%,var(--surface));
+  --accent-ink:color-mix(in srgb,var(--accent) 40%,var(--ink));
+  --warm-soft:color-mix(in srgb,var(--warm) 14%,var(--surface));
+  --warm-ink:color-mix(in srgb,var(--warm) 40%,var(--ink));
+  --good-soft:color-mix(in srgb,var(--good) 14%,var(--surface));
+  --good-ink:color-mix(in srgb,var(--good) 40%,var(--ink));
+  --bad-soft:color-mix(in srgb,var(--bad) 14%,var(--surface));
+  --bad-ink:color-mix(in srgb,var(--bad) 40%,var(--ink));
+  --shadow:light-dark(rgb(20 22 27/.08),rgb(0 0 0/.45));
+  --radius:20px;
+  font-family:var(--font);
+  color:var(--ink);
+  background:var(--bg);
+  font-feature-settings:'cv11','ss01';
+  -webkit-font-smoothing:antialiased
+}
+/* The viewer's explicit choice wins over the system. */
+:root[data-theme=light] { color-scheme:light }
+:root[data-theme=dark] { color-scheme:dark }
+* { box-sizing:border-box }
+html,body { margin:0; height:100% }
+body { background:var(--bg) }
+button,input,select,textarea { font:inherit; color:inherit }
+button { cursor:pointer }
+button:disabled { cursor:default }
+:focus-visible { outline:3px solid var(--accent); outline-offset:3px; border-radius:8px }
+
+.lp { display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto; height:100dvh; max-width:1360px; margin:0 auto; padding:0 clamp(16px,3vw,44px) }
+.lp-top { display:flex; align-items:center; gap:24px; height:64px }
+.lp-course { margin:0; flex:none; font-size:14px; font-weight:600; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:30%}
+.lp-progress { flex:1; display:flex; gap:4px }
+.lp-progress button { flex:1; background:none; border:0; padding:12px 0 }
+.lp-progress span { display:block; height:5px; border-radius:99px; background:var(--line) }
+.lp-progress .done span { background:color-mix(in srgb,var(--accent) 45%,var(--line)) }
+.lp-progress [aria-current] span { background:var(--accent) }
+.lp-progress button:hover span { background:var(--faint) }
+.lp-tools { display:flex; align-items:center; gap:4px }
+.lp-langs { display:flex; margin-inline-end:4px; padding:3px; border-radius:12px; background:color-mix(in srgb,var(--line) 60%,transparent) }
+.lp-langs button { min-width:38px; padding:7px 8px; border:0; border-radius:9px; background:none; font-size:13px; font-weight:600; color:var(--muted) }
+.lp-langs button:hover { color:var(--ink) }
+.lp-langs [aria-pressed=true] { background:light-dark(var(--surface),#4a505c); color:var(--ink); box-shadow:0 1px 3px var(--shadow) }
+.lp-theme { display:flex; padding:10px }
+.lp-status { position:absolute; width:1px; height:1px; margin:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
+
+.lp-stage { display:flex; flex-direction:column; min-height:0; padding-top:6px }
+.lp-kicker { margin:0; font-size:13px; font-weight:650; letter-spacing:.12em; text-transform:uppercase; color:var(--accent-ink) }
+/* The heading is a label (breadcrumb), never a competing sentence: the one sentence of the step is .lp-voice. */
+.lp-head { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 14px }
+.lp-stage h1 { margin:0; font-size:clamp(16px,1.35vw,19px); line-height:1.3; font-weight:600; color:var(--muted); letter-spacing:-.005em }
+/* The single voice of the step: directly under the drawing, large, always in the same place. */
+.lp-voice { margin:0 0 10px; min-height:2.7em; display:flex; align-items:center; font-size:clamp(21px,2vw,29px); line-height:1.3; font-weight:620; letter-spacing:-.012em; text-wrap:balance }
+.lp[data-voice=scene] .lp-voice { display:none }
+.lp-scene { position:relative; flex:1; min-height:0; margin:14px 0 12px; background:var(--surface); border-radius:var(--radius); box-shadow:0 1px 2px var(--shadow),0 12px 40px var(--shadow); overflow:hidden; display:flex }
+.lp-scene > * { flex:1; min-width:0 }
+.lp-inputs { display:flex; flex-wrap:wrap; align-items:center; gap:10px 14px; margin:0 0 6px }
+.lp-inputs[hidden] { display:none }
+.lp-label { font-size:15px; font-weight:600; color:var(--muted) }
+.lp-value { font:600 18px var(--mono); min-width:4ch; color:var(--ink) }
+.lp-inputs input[type=range] { width:min(320px,60vw); accent-color:var(--accent) }
+.lp-inputs select { padding:10px 12px; border:1.5px solid var(--line); border-radius:12px; background:var(--surface) }
+.lp-choices { display:flex; flex-wrap:wrap; align-items:center; gap:10px }
+.lp-choice { padding:11px 18px; border:1.5px solid var(--line); border-radius:14px; background:var(--surface); font-size:17px; font-weight:550 }
+.lp-choice:hover { border-color:var(--faint) }
+.lp-choice[aria-pressed=true] { border-color:var(--accent); background:var(--accent-soft); color:var(--accent-ink) }
+
+.lp-bar { display:grid; grid-template-columns:auto minmax(0,1fr) auto auto; align-items:center; gap:18px; padding:12px 0 18px; border-top:1px solid var(--line) }
+.lp-narration { display:flex; justify-content:center }
+.lp-dots { display:flex; gap:6px; margin-top:4px; height:6px }
+.lp-dots i { width:6px; height:6px; border-radius:99px; background:var(--line) }
+.lp-dots .done { background:color-mix(in srgb,var(--accent) 45%,var(--line)) }
+.lp-dots .now { width:20px; background:var(--accent) }
+.lp-go { display:flex; flex-direction:column; align-items:center; gap:4px }
+.lp-primary { min-width:170px; padding:15px 28px; border:0; border-radius:999px; background:var(--ink); color:var(--bg); font-size:17px; font-weight:650; line-height:1.3; box-shadow:0 6px 18px var(--shadow) }
+/* No CSS transitions on anything the timeline or the capture touches: they would run outside seek. */
+.lp-primary:hover:not(:disabled) { background:color-mix(in srgb,var(--ink) 88%,var(--bg)); transform:translateY(-1px) }
+.lp-primary:disabled { background:var(--line); color:var(--muted); box-shadow:none }
+.lp-keys { font-size:12px; color:var(--muted) }
+.lp-ghost { background:none; border:0; border-radius:10px; padding:10px 14px; font-size:15px; font-weight:550; color:var(--muted) }
+.lp-ghost:hover:not(:disabled) { background:color-mix(in srgb,var(--line) 70%,transparent); color:var(--ink) }
+.lp-ghost:disabled { opacity:.35 }
+.lp-replay { font-size:22px; padding:6px 12px }
+.lp-replay[hidden] { display:block; visibility:hidden }
+
+.lp-drawer { margin-block:0; margin-inline:auto 0; width:min(440px,92vw); height:100dvh; max-height:none; max-width:none; border:0; background:var(--surface); color:var(--ink); box-shadow:-20px 0 60px var(--shadow); padding:24px 28px; overflow:auto; font-size:15px; line-height:1.55 }
+.lp-drawer::backdrop { background:rgb(0 0 0/.35) }
+.lp-drawer-head { display:flex; justify-content:space-between; align-items:center }
+.lp-drawer h2 { margin:0; font-size:20px }
+.lp-drawer h3 { margin:22px 0 6px; font-size:13px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted) }
+.lp-drawer ul { margin:0; padding-inline-start:18px }
+.lp-drawer li { margin:8px 0 }
+.lp-drawer a { color:var(--accent-ink) }
+.lp-drawer p { margin:2px 0 0; color:var(--muted) }
+
+/* Scene building blocks. A scene uses one of them; text inside stays short. */
+.sc-split { display:grid; grid-template-columns:minmax(0,5fr) minmax(0,7fr); gap:clamp(20px,3vw,48px); align-items:center; padding:clamp(20px,3vw,44px) }
+.sc-center { display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; gap:18px; padding:clamp(20px,3vw,44px) }
+.sc-full { display:flex; padding:clamp(12px,2vw,28px) }
+.sc-full > svg, .sc-visual > svg { width:100%; height:100%; display:block }
+.sc-visual { min-height:0; height:100%; display:flex; align-items:center }
+.sc-say { margin:0; font-size:clamp(24px,2.3vw,34px); line-height:1.22; font-weight:650; letter-spacing:-.015em; text-wrap:balance }
+.sc-sub { margin:14px 0 0; font-size:clamp(16px,1.3vw,19px); line-height:1.5; color:var(--muted); text-wrap:pretty }
+/* Deeper explanation: body style, comfortable measure, same place on every screen that has one. */
+.sc-read { margin:16px 0 0; font-size:clamp(16px,1.25vw,18px); line-height:1.65; color:var(--ink); max-width:62ch; text-wrap:pretty }
+.sc-term { -webkit-box-decoration-break:clone; box-decoration-break:clone; padding:2px 10px; border-radius:8px; background:var(--accent-soft); color:var(--accent-ink); font-weight:650 }
+.sc-big { font-size:clamp(56px,7vw,112px); line-height:1; font-weight:760; letter-spacing:-.04em; font-variant-numeric:tabular-nums }
+.sc-label { font-size:14px; font-weight:600; letter-spacing:.06em; text-transform:uppercase; color:var(--muted) }
+.sc-note { font-size:13px; color:var(--muted) }
+.sc-feedback { margin:18px 0 0; padding:16px 18px; border-radius:14px; font-size:18px; line-height:1.5; background:var(--good-soft); color:var(--good-ink) }
+.sc-feedback.wrong { background:var(--bad-soft); color:var(--bad-ink) }
+.lp svg text { font-family:var(--font) }
+.sc-only-narrow { display:none!important }
+
+/* Practice: the question and its answer cards form one group in the middle of the screen. */
+.lp[data-kind=practice] .lp-stage { justify-content:center }
+.lp[data-kind=practice] .lp-scene { flex:0 1 auto; min-height:260px }
+.lp[data-kind=practice] .lp-inputs { justify-content:center; margin:6px 0 24px }
+.lp[data-kind=practice] .lp-inputs .lp-label { display:none }
+.lp[data-kind=practice] .lp-choice { padding:16px 26px; font-size:19px }
+
+/* A question asked on a drawing: the question and the explanation meet on the left, the drawing fills the right
+   (contain:size: it takes the height that is left instead of asking for its own). */
+.lp[data-layout=ask] .lp-scene { flex:1 1 auto }
+.sc-ask { display:grid; grid-template:"ask visual" minmax(min-content,1fr) "reply visual" minmax(min-content,1fr) / minmax(0,5fr) minmax(0,7fr); gap:0 clamp(20px,3vw,48px); padding:clamp(14px,2vw,32px) clamp(20px,3vw,44px) }
+.sc-ask-question { grid-area:ask; align-self:end }
+.sc-ask .sc-say { font-size:clamp(20px,1.9vw,30px) }
+.sc-ask-reply { grid-area:reply; align-self:start }
+.sc-ask-visual { grid-area:visual; contain:size; display:flex; align-items:center; justify-content:center }
+.sc-ask-visual > .sc-full { flex:1; height:100%; padding:0 }
+
+/* kit.js blocks */
+.sc-copy { max-width:44ch }
+.sc-question { max-width:780px }
+.sc-question .sc-say { font-size:clamp(26px,2.4vw,34px) }
+.sc-cards { flex:1; display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:22px; padding:clamp(20px,3vw,44px); align-content:center }
+.sc-card { padding:28px; border-radius:18px; background:var(--bg) }
+.sc-card b { display:block; font-size:44px; margin-bottom:12px }
+.sc-card p { margin:0; font-size:21px; line-height:1.35; font-weight:620 }
+.sc-card span { display:block; margin-top:10px; font-size:16px; color:var(--muted) }
+.mock-app { width:min(clamp(380px,40vw,600px),100%); font-size:clamp(16px,1.3vw,19px); border-radius:28px; background:var(--surface); border:1px solid var(--line); box-shadow:0 24px 60px var(--shadow); overflow:hidden; text-align:start }
+.mock-app-bar { display:flex; align-items:center; justify-content:space-between; padding:18px 22px; border-bottom:1px solid var(--line); font-size:16px }
+.mock-app-bar em { font-style:normal; font-size:12px; font-weight:600; color:var(--muted); padding:2px 8px; border-radius:6px; background:var(--bg) }
+.mock-app-body { padding:20px 22px 24px; display:flex; flex-direction:column; gap:14px }
+.app-row { display:flex; justify-content:space-between; align-items:center; padding:clamp(14px,1.4vw,20px) 18px; border-radius:14px; background:var(--bg); font-size:inherit }
+.app-row b { font:650 1.2em var(--font); font-variant-numeric:tabular-nums }
+.app-row.on { background:var(--accent-soft); color:var(--accent-ink) }
+.app-hero { padding:6px 4px 10px }
+.app-hero span { display:block; color:var(--muted) }
+.app-hero b { display:block; margin-top:6px; font-size:2.4em; font-weight:720; letter-spacing:-.02em; font-variant-numeric:tabular-nums }
+.app-btn { padding:14px; border-radius:14px; background:var(--accent); color:var(--on-accent); text-align:center; font-weight:650 }
+.app-toast { padding:12px 14px; border-radius:12px; background:var(--good-soft); color:var(--good-ink); font-weight:600 }
+
+/* Realistic mock of a tool. Label it as a simulation inside the scene. */
+/* A mock fills the scene: it is the evidence the screen is about, not a thumbnail.
+   A terminal stays dark in both themes, so its colours are fixed. */
+.mock { width:100%; max-width:1040px; border-radius:16px; overflow:hidden; background:#16181d; color:#e8e9ec; border:1px solid light-dark(transparent,var(--line)); box-shadow:0 20px 50px var(--shadow); font:clamp(15px,1.35vw,20px)/1.6 var(--mono); text-align:start }
+.mock-bar { display:flex; align-items:center; gap:8px; padding:12px 16px; background:#202329; font:600 13px var(--font); color:#9aa0aa }
+.mock-bar i { width:12px; height:12px; border-radius:99px; background:#3a3e46 }
+.mock-bar span { margin-inline-start:10px }
+.mock-bar em { margin-inline-start:auto; font-style:normal; font-weight:500; padding:2px 8px; border-radius:6px; background:#2c3038 }
+.mock pre { margin:0; padding:22px 26px; min-height:clamp(220px,38vh,420px); white-space:pre-wrap; font:inherit }
+.mock .p { color:#9ca4b3 }
+.mock .k { color:#8fb4ff }
+.mock .s { color:#ffd479 }
+.mock .ok { color:#5ee0a5 }
+.mock .warn { color:#ff9f6e }
+.mock .hl { background:rgba(255,212,121,.16); border-radius:4px; box-shadow:0 0 0 3px rgba(255,212,121,.16) }
+.mock .cursor { display:inline-block; width:.6em; height:1.1em; vertical-align:-.15em; background:#e8e9ec }
+
+/* Laptops with little height left keep the one-screen layout: only the air shrinks. */
+@media (max-height:700px) {
+  .lp-top { height:52px }
+  .lp-stage { padding-top:0 }
+  .lp-scene { margin:8px 0 }
+  .lp-voice { margin-bottom:4px; min-height:1.5em; font-size:clamp(17px,1.5vw,21px) }
+  .lp-bar { padding:8px 0 10px }
+  .lp-primary { padding-block:12px }
+  .lp[data-kind=practice] .lp-scene { min-height:0 }
+  .lp[data-kind=practice] .lp-inputs { margin-bottom:10px }
+  .lp[data-kind=practice] .lp-choice { padding:12px 22px; font-size:17px }
+  .sc-split, .sc-center, .sc-cards { padding-block:12px }
+  .sc-feedback { margin-top:12px; padding:12px 16px }
+  .sc-card { padding:20px 24px }
+  .mock pre { padding:16px 22px; min-height:0 }
+  .mock-app-bar { padding-block:9px }
+  .mock-app-body { padding-block:10px 12px; gap:8px }
+  .app-row { padding-block:9px }
+  .app-hero { padding-block:0 2px }
+  .app-hero b { margin-top:2px; font-size:1.8em }
+  .app-btn, .app-toast { padding-block:9px }
+}
+/* Phones, upright or sideways: the page scrolls. */
+@media (max-width:760px), (max-height:480px) {
+  .lp { height:auto; min-height:100dvh; grid-template-rows:auto auto auto }
+  .lp-scene { min-height:340px }
+  .lp-voice { min-height:0 }
+  .lp-keys { display:none }
+}
+/* Narrow screens: other proportions, and the upright version of each drawing. */
+@media (max-width:760px) {
+  .lp-top { flex-wrap:wrap; justify-content:flex-end; gap:0; height:auto; padding-top:8px }
+  .lp-progress { order:1; flex-basis:100% }
+  .lp-tools { flex:1 }
+  .lp-langs { margin-inline-end:auto }
+  .lp-langs button { min-width:44px; padding-block:11px }
+  .lp-theme { padding:13px }
+  .lp-course { display:none }
+  .lp-bar { grid-template-columns:auto 1fr auto }
+  .lp-narration { grid-column:1/-1; order:-1 }
+  .lp-primary { min-width:0 }
+  .lp-inputs input[type=range] { width:42vw }
+  .sc-split { grid-template-columns:1fr }
+  /* The drawing and Check have to be on screen together, so no room is kept for the explanation: it opens below the drawing. */
+  .sc-ask { grid-template:"ask" auto "visual" auto "reply" auto / minmax(0,1fr); align-content:start; gap:12px }
+  .lp[data-layout=ask] { grid-template-rows:auto 1fr auto } /* spare height goes below the drawing, so it stays put */
+  .sc-ask-visual { contain:none }
+  .sc-ask .sc-sub { margin-top:8px }
+  .sc-ask .sc-feedback { margin-top:0; padding:12px 14px; font-size:16px }
+  .sc-ask .sc-feedback[aria-hidden] { display:none }
+  .lp[data-layout=ask] .lp-choice { padding:11px 16px; font-size:16px }
+  .lp[data-layout=ask] .lp-inputs { margin-bottom:8px }
+  .sc-only-wide { display:none!important }
+  .sc-only-narrow { display:block!important }
+  .sc-wide { overflow-x:auto }
+  .sc-wide > svg { width:760px!important; height:auto!important; flex:none }
+  .mock { font-size:13px }
+}
+@media (prefers-reduced-motion:reduce) { * { transition:none!important; scroll-behavior:auto!important } }

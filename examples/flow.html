@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Example · Path of an order</title>
+<link rel="stylesheet" href="../templates/player.css"><link rel="stylesheet" href="../templates/hand.css">
+</head><body><div id="lesson"></div>
+<script src="../templates/motion.js"></script><script src="../templates/kit.js"></script><script src="../templates/player.js"></script><script>
+/* Example of movement that PROVES the mechanism (references/05-motion.md §0): each step shows one real thing
+   (an order, with the real name of the call) going from one named part to another, and the part that acts lights up.
+   Text: one sentence per step, under the drawing; the labels in the drawing are only names (1–2 words). */
+// Hand-drawn look: LessonKit.hand and hand.css. For clean lines, use LessonKit and drop hand.css; nothing else changes.
+const M = LessonMotion, K = LessonKit.hand;
+const NH = 100, seg = (t, a, b) => M.segment(t, a, b, M.linear);
+// Two compositions of the SAME model: wide (desktop) and tall (phone). Only the coordinates differ.
+const LAYOUT = {
+  wide: { nw: 212, box: { w: 1020, h: 360, view: '-14 -12 1020 360' }, P: { client: [0, 30], api: [390, 30], queue: [390, 230], worker: [780, 230], database: [780, 30] } },
+  ask: { nw: 212, P: { api: [0, 0], queue: [0, 230], worker: [276, 230], database: [276, 0] } }, // the parts of the question; fits both
+  tall: { nw: 208, box: { w: 540, h: 566, view: '-14 -12 540 566' }, P: { client: [0, 0], api: [0, 220], queue: [0, 440], worker: [304, 440], database: [304, 220] } }
+};
+// The edge between two parts leaves from the facing sides (dominant axis); `shift` slides it sideways to separate a reply from a request.
+function leg(L, a, b, shift = 0) {
+  const [ax, ay] = L.P[a], [bx, by] = L.P[b], hw = L.nw / 2, hh = NH / 2, ca = { x: ax + hw, y: ay + hh }, cb = { x: bx + hw, y: by + hh };
+  const horizontal = Math.abs(cb.x - ca.x) > Math.abs(cb.y - ca.y), sx = Math.sign(cb.x - ca.x), sy = Math.sign(cb.y - ca.y);
+  return horizontal
+    ? { from: { x: ca.x + sx * hw, y: ca.y + shift }, to: { x: cb.x - sx * hw, y: cb.y + shift }, horizontal }
+    : { from: { x: ca.x + shift, y: ca.y + sy * hh }, to: { x: cb.x + shift, y: cb.y - sy * hh }, horizontal };
+}
+// A packet travels between the edges of two parts but stops short of the labels: shorten both ends.
+function pk(l, o) {
+  const half = l.horizontal ? (28 + o.label.length * 10.5) / 2 + 10 : 26, len = Math.hypot(l.to.x - l.from.x, l.to.y - l.from.y) || 1;
+  const ux = (l.to.x - l.from.x) / len, uy = (l.to.y - l.from.y) / len;
+  return K.packet({ from: { x: l.from.x + ux * half, y: l.from.y + uy * half }, to: { x: l.to.x - ux * half, y: l.to.y - uy * half }, ...o });
+}
+
+function scene(L, k, time, t) {
+  const now = i => k === i;
+  const a1 = now(0) ? seg(time, .15, 1.1) : 1;                       // client → API
+  const a2 = k < 1 ? 0 : now(1) ? seg(time, .15, 1.0) : 1;           // API → queue
+  const ack = k < 1 ? 0 : now(1) ? seg(time, .9, 1.7) : 1;           // API → client (reply)
+  const a3 = k < 2 ? 0 : now(2) ? seg(time, .15, 1.1) : 1;           // queue → worker
+  const a4 = k < 3 ? 0 : now(3) ? seg(time, .15, 1.0) : 1;           // worker → database
+  const queued = k < 1 ? 0 : k === 1 ? M.segment(time, .9, 1.3, M.easeOutCubic) : k === 2 ? 1 - M.segment(time, .9, 1.1) : 0;
+  const e = i => M.enter(k === 0 ? time : 9, .05 + i * .1, .5);
+  const [cA, cB, cC, cD] = [leg(L, 'client', 'api'), leg(L, 'api', 'queue'), leg(L, 'queue', 'worker'), leg(L, 'worker', 'database')];
+  const node = (id, o) => K.node({ w: L.nw, x: L.P[id][0], y: L.P[id][1], qa: id, ...o });
+  return K.edge({ ...cA, p: 1, label: L === LAYOUT.wide ? t('endpoint') : '' }) + K.edge({ ...cB, p: k >= 1 ? 1 : 0 }) +
+    K.edge({ ...cC, p: k >= 2 ? 1 : 0 }) + K.edge({ ...cD, p: k >= 3 ? 1 : 0 }) +
+    node('client', { title: t('client'), enter: e(0), glow: now(0) && a1 < 1 ? 1 : 0 }) +
+    node('api', { title: t('api'), sub: t('apiJob'), enter: e(1), glow: now(0) && a1 >= 1 || now(1) && ack < 1 ? 1 : 0 }) +
+    node('queue', { title: t('queue'), sub: t(queued ? 'oneOrder' : 'empty'), enter: e(2), glow: now(1) && a2 >= 1 ? 1 : 0, tone: 'warm' }) +
+    node('worker', { title: t('worker'), sub: t('workerJob'), enter: e(3), glow: now(2) && a3 >= 1 || now(3) && a4 < 1 ? 1 : 0, tone: 'good' }) +
+    node('database', { title: t('database'), sub: t(now(3) && a4 >= 1 ? 'oneRow' : 'noRows'), enter: e(4), glow: now(3) && a4 >= 1 ? 1 : 0, tone: 'good' }) +
+    (now(0) ? pk(cA, { p: a1, label: t('method') }) : '') +
+    (now(1) ? pk(cB, { p: a2, label: '#42' }) : '') +
+    (now(1) ? (() => { const r = leg(L, 'api', 'client', -26); return pk(r, { bend: -30, p: ack, label: '202', tone: 'good' }); })() : '') +
+    (now(2) ? pk(cC, { p: a3, label: '#42' }) : '') +
+    (now(3) ? pk(cD, { p: a4, label: t('result'), tone: 'good' }) : '');
+}
+
+const flow = {
+  id: 'flow', kind: 'diagram',
+  kicker: { en: 'The mechanism', 'pt-BR': 'O mecanismo', es: 'El mecanismo' },
+  title: { en: 'How an order becomes a result', 'pt-BR': 'Como um pedido vira resultado', es: 'Cómo un pedido se convierte en resultado' },
+  text: {
+    // Names from code and protocols are the same in every language: { same }.
+    endpoint: { same: 'POST /orders' }, method: { same: 'POST' }, result: { same: 'ok' },
+    client: { en: 'Client', 'pt-BR': 'Cliente', es: 'Cliente' },
+    apiJob: { en: 'takes and replies', 'pt-BR': 'recebe e responde', es: 'recibe y responde' },
+    oneOrder: { en: '1 order', 'pt-BR': '1 pedido', es: '1 pedido' },
+    workerJob: { en: 'heavy work', 'pt-BR': 'trabalho pesado', es: 'trabajo pesado' },
+    oneRow: { en: '1 row saved', 'pt-BR': '1 linha gravada', es: '1 fila guardada' }
+  },
+  steps: [
+    { id: 'arrives', duration: 1.6, label: { en: 'The client sends the order and the API receives it.', 'pt-BR': 'O cliente envia o pedido e a API o recebe.', es: 'El cliente envía el pedido y la API lo recibe.' } },
+    { id: 'queued', duration: 1.8, label: { en: 'The API does not wait for the work: it queues the order and replies “accepted” right away.', 'pt-BR': 'A API não espera o trabalho: coloca o pedido na fila e já responde “aceito”.', es: 'La API no espera el trabajo: pone el pedido en la cola y responde “aceptado” enseguida.' } },
+    { id: 'works', duration: 1.8, label: { en: 'A worker takes the order from the queue and does the heavy work.', 'pt-BR': 'Um worker pega o pedido da fila e faz o trabalho pesado.', es: 'Un worker toma el pedido de la cola y hace el trabajo pesado.' } },
+    { id: 'saved', duration: 1.6, label: { en: 'The result is saved in the database. The queue is free for the next order.', 'pt-BR': 'O resultado é gravado no banco. A fila já está livre para o próximo pedido.', es: 'El resultado se guarda en la base de datos. La cola ya está libre para el próximo pedido.' } }
+  ],
+  render({ state, time, t }) {
+    // The same state drives both compositions; CSS shows one of them (phones get the tall one).
+    return { html: K.diagram(scene(LAYOUT.wide, state.step, time, t), { ...LAYOUT.wide.box, narrow: { body: scene(LAYOUT.tall, state.step, time, t), ...LAYOUT.tall.box } }) };
+  }
+};
+// The learner uses the same model on a NEW case (another order, and nobody to take it) and predicts on the drawing.
+// draw() at time 0 is the situation, and must not give the answer away. After Check it plays what really happens.
+const stopped = K.quiz({
+  id: 'stopped',
+  kicker: { en: 'Your turn', 'pt-BR': 'Sua vez', es: 'Tu turno' },
+  title: { en: 'And if every worker stops?', 'pt-BR': 'E se todos os workers pararem?', es: '¿Y si todos los workers se detienen?' },
+  question: { en: 'Every worker has stopped. The API has just accepted order #57. What happens to it?', 'pt-BR': 'Todos os workers pararam. A API acabou de aceitar o pedido #57. O que acontece com ele?', es: 'Todos los workers se han detenido. La API acaba de aceptar el pedido #57. ¿Qué pasa con él?' },
+  hint: { en: 'Think about who puts orders in the queue and who takes them out.', 'pt-BR': 'Pense em quem coloca pedidos na fila e em quem os tira de lá.', es: 'Piensa en quién pone pedidos en la cola y quién los saca.' },
+  text: {
+    accepted: { en: '#57 accepted', 'pt-BR': '#57 aceito', es: '#57 aceptado' }, order: { same: '#57' },
+    halted: { en: 'stopped', 'pt-BR': 'parado', es: 'detenido' },
+    waiting: { en: '#57 waiting', 'pt-BR': '#57 esperando', es: '#57 en espera' }
+  },
+  correct: 'waits', options: [
+    { value: 'waits', label: { en: 'It waits in the queue', 'pt-BR': 'Espera na fila', es: 'Espera en la cola' } },
+    { value: 'saved', label: { en: 'It goes straight to the database', 'pt-BR': 'Vai direto para o banco', es: 'Va directo a la base de datos' } },
+    { value: 'lost', label: { en: 'It is lost', 'pt-BR': 'Ele se perde', es: 'Se pierde' } }],
+  feedback: {
+    waits: { en: 'Yes. The API only queues the order and replies. Nobody takes #57 out, so it waits until a worker comes back.', 'pt-BR': 'Isso. A API só coloca o pedido na fila e responde. Ninguém tira o #57 de lá, então ele espera até um worker voltar.', es: 'Eso es. La API solo pone el pedido en la cola y responde. Nadie saca el #57, así que espera hasta que vuelva un worker.' },
+    saved: { en: 'The API never writes the result: only a worker does, and they are all stopped. So #57 waits in the queue.', 'pt-BR': 'A API nunca grava o resultado: só um worker faz isso, e todos estão parados. Então o #57 espera na fila.', es: 'La API nunca guarda el resultado: solo lo hace un worker, y todos están detenidos. Así que el #57 espera en la cola.' },
+    lost: { en: 'It would be lost if the API did the work itself. Here the queue keeps #57 until a worker comes back.', 'pt-BR': 'Ele se perderia se a própria API fizesse o trabalho. Aqui a fila guarda o #57 até um worker voltar.', es: 'Se perdería si la propia API hiciera el trabajo. Aquí la cola guarda el #57 hasta que vuelva un worker.' }
+  },
+  visual: { seconds: 1.5, draw({ time, t }) {
+    const L = LAYOUT.ask, p = seg(time, .15, 1.2), there = p >= 1, down = leg(L, 'api', 'queue');
+    const node = (id, o) => K.node({ w: L.nw, x: L.P[id][0], y: L.P[id][1], qa: id, title: t(id), ...o });
+    return K.diagram(K.edge(down) + K.edge(leg(L, 'queue', 'worker')) + K.edge(leg(L, 'worker', 'database')) +
+      node('api', { sub: t('accepted'), glow: there ? 0 : 1 }) + node('queue', { sub: t(there ? 'waiting' : 'empty'), glow: there ? 1 : 0, tone: 'warm' }) +
+      node('worker', { sub: t('halted') }) + node('database', { sub: t('noRows') }) + pk(down, { p, label: t('order') }), { w: 516, h: 358, view: '-14 -14 516 358' });
+  } }
+});
+window.lesson = LessonPlayer.create({
+  root: '#lesson', langs: ['en', 'pt-BR', 'es'],
+  title: { en: 'Example · Path of an order', 'pt-BR': 'Exemplo · Fluxo de um pedido', es: 'Ejemplo · Recorrido de un pedido' },
+  text: { // the parts, used on both screens
+    api: { same: 'API' }, worker: { same: 'Worker' }, queue: { en: 'Queue', 'pt-BR': 'Fila', es: 'Cola' },
+    database: { en: 'Database', 'pt-BR': 'Banco', es: 'Base de datos' },
+    empty: { en: 'empty', 'pt-BR': 'vazia', es: 'vacía' }, noRows: { en: 'no rows', 'pt-BR': 'sem linhas', es: 'sin filas' }
+  },
+  slides: [flow, stopped]
+});
+</script></body></html>

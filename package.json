@@ -1,0 +1,15 @@
+{
+  "name": "flipbook",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Agent skill that builds guided interactive lessons as one offline HTML file",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node scripts/test_all.mjs --channel chrome"
+  },
+  "devDependencies": {
+    "playwright": "1.66.1",
+    "sharp": "0.35.6"
+  }
+}
