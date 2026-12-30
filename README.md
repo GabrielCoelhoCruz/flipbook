@@ -115,6 +115,6 @@ This runs the drawing-kit, player, viewer-choice, checker and tool tests, then c
 - The checks measure layout and find words left untranslated. They do not check facts, calculations or how good a translation is.
 - Languages written from right to left are not supported.
 
-## Licences
+## License
 
-The bundled fonts are under the SIL Open Font License: Inter ([`OFL.txt`](templates/fonts/OFL.txt)) and Excalifont, by Excalidraw ([`OFL-excalifont.txt`](templates/fonts/OFL-excalifont.txt)).
+Flipbook is under the [MIT License](LICENSE). The bundled fonts keep their own, the SIL Open Font License: Inter ([`OFL.txt`](templates/fonts/OFL.txt)) and Excalifont, by Excalidraw ([`OFL-excalifont.txt`](templates/fonts/OFL-excalifont.txt)).
